@@ -60,7 +60,7 @@ function labels() {
 let toastTimer = 0; const toast = (t: string) => { const e = $("toast"); e.textContent = t; e.hidden = false; clearTimeout(toastTimer); toastTimer = window.setTimeout(() => { e.hidden = true; }, 2400); };
 function go(p: Phase) {
   phase = p; $("intro").hidden = p !== "menu"; $("hud").hidden = p === "menu" || !cfg.hud; $("panel").hidden = p !== "pause" && p !== "over"; $("touch").hidden = !touch || p !== "drive";
-  $("menu").hidden = p === "menu"; $("resume").hidden = p === "over"; document.body.className = `${touch ? "touch " : ""}${p}`; if (p !== "drive") for (const k of Object.keys(held) as (keyof typeof held)[]) held[k] = false;
+  $("menu").hidden = p === "menu"; $("wipers").hidden = p !== "drive"; $("resume").hidden = p === "over"; document.body.className = `${touch ? "touch " : ""}${p}`; if (p !== "drive") for (const k of Object.keys(held) as (keyof typeof held)[]) held[k] = false;
 }
 function start() { void sound.start(); if (phase === "menu" || phase === "over") newRun(); go("drive"); if (touch && innerHeight > innerWidth) toast("Поверни телефон: горизонтально видно весь салон"); }
 function pause() { if (phase === "drive") { $("p-title").textContent = "Пауза"; $("p-text").textContent = "Коротко потягни ручник у повороті, тримай газ і лови машину кермом у бік заносу."; go("pause"); } else if (phase === "pause") go("drive"); }
@@ -69,18 +69,22 @@ function summary() { return `${far(metres)} за ${clock(runTime)}\nНайдов
 
 // --- settings ---
 type Row = { label: string; min: number; max: number; step: number; get(): number; set(v: number): void; text(v: number): string } | { label: string; options: [string, string][]; get(): string; set(v: string): void } | { label: string; button: string; press(): void };
-const num = (label: string, key: "focal" | "seatX" | "seatY" | "seatZ" | "pitch" | "lean" | "shake", min: number, max: number, step: number, text: (v: number) => string): Row => ({ label, min, max, step, text, get: () => cfg[key], set: (v: number) => { cfg[key] = v; } });
-const flag = (label: string, key: "speedLens" | "optics" | "assist" | "hands" | "hud"): Row => ({ label, options: [["1", "Увімкнено"], ["0", "Вимкнено"]], get: () => (cfg[key] ? "1" : "0"), set: (v: string) => { cfg[key] = v === "1"; } });
+const num = (label: string, key: "focal" | "seatX" | "seatY" | "seatZ" | "pitch" | "lean" | "shake" | "snowfall" | "glow", min: number, max: number, step: number, text: (v: number) => string): Extract<Row, { min: number }> => ({ label, min, max, step, text, get: () => cfg[key], set: (v: number) => { cfg[key] = v; } });
+const flag = (label: string, key: "speedLens" | "optics" | "assist" | "hud"): Row => ({ label, options: [["1", "Увімкнено"], ["0", "Вимкнено"]], get: () => (cfg[key] ? "1" : "0"), set: (v: string) => { cfg[key] = v === "1"; } });
 const vol = (label: string, key: keyof Settings["mix"]): Row => ({ label, min: 0, max: 1, step: 0.05, get: () => cfg.mix[key], set: (v: number) => { cfg.mix[key] = v; }, text: v => `${Math.round(v * 100)}%` });
 const cm = (v: number) => `${v > 0 ? "+" : ""}${v} см`, pc = (v: number) => `${Math.round(v * 100)}%`;
+const WIPER_NAMES = ["вимк.", "інтервал", "повільно", "швидко"];
+function setWipers(m: number) { cfg.wipers = (m + 4) % 4; cabin.glass.mode = cfg.wipers; if (cfg.wipers) cabin.glass.wipe(); $("wipers").innerHTML = `Двірники <b>${WIPER_NAMES[cfg.wipers]}</b>`; }
+/** Pushes the settings that live outside the frame loop into the scene. */
+function ambience() { world.setSnowfall(cfg.snowfall); cabin.glass.snowfall = cfg.snowfall; cabin.setGlow(cfg.glow); cabin.setBadge(cfg.badge); }
 const TABS: Record<string, Row[]> = {
   view: [
     { label: "Якість", options: [["auto", "Авто"], ["high", "Висока · 1080p"], ["medium", "Середня · 720p"], ["low", "Низька · 540p"]], get: () => cfg.quality, set: (v: string) => { cfg.quality = v as Settings["quality"]; scale = 1; } },
     num("Фокусна відстань", "focal", 14, 35, 0.5, v => `${v} мм`), num("Ліворуч / праворуч", "seatX", -10, 10, 1, cm), num("Нижче / вище", "seatY", -8, 8, 1, cm), num("Назад / вперед", "seatZ", -12, 10, 1, cm), num("Нахил погляду", "pitch", -8, 8, 0.5, v => `${v > 0 ? "+" : ""}${v}°`),
-    num("Нахил голови", "lean", 0, 2, 0.05, pc), num("Трясіння від ударів", "shake", 0, 2, 0.05, pc), flag("Ширший кадр на швидкості", "speedLens"), flag("Оптика об’єктива", "optics"),
-    { label: "", button: "Повернути типовий вигляд", press: () => { const { mix: _m, quality: _q, sound: _s, ...rest } = DEFAULTS; void _m; void _q; void _s; Object.assign(cfg, rest); rows("view"); } },
+    num("Нахил голови", "lean", 0, 2, 0.05, pc), num("Трясіння від ударів", "shake", 0, 2, 0.05, pc), { ...num("Підсвітка салону", "glow", 0, 2, 0.1, pc), set: (v: number) => { cfg.glow = v; ambience(); } }, { label: "Емблема на кермі", button: "Своя картинка", press: () => $("emblem").click() }, flag("Ширший кадр на швидкості", "speedLens"), flag("Оптика об’єктива", "optics"),
+    { label: "", button: "Повернути типовий вигляд", press: () => { const { mix: _m, quality: _q, sound: _s, wipers: _w, ...rest } = DEFAULTS; void _m; void _q; void _s; void _w; Object.assign(cfg, rest); ambience(); rows("view"); } },
   ],
-  drive: [flag("Допомога в заносі", "assist"), flag("Руки на кермі", "hands"), flag("Показувати прилади на екрані", "hud"), { label: "Двірники", button: "Змах", press: () => cabin.glass.wipe() }],
+  drive: [flag("Допомога в заносі", "assist"), flag("Показувати прилади на екрані", "hud"), { label: "Двірники", options: WIPER_NAMES.map((n, i) => [String(i), n] as [string, string]), get: () => String(cfg.wipers), set: (v: string) => { setWipers(Number(v)); } }, { ...num("Снігопад", "snowfall", 0, 2, 0.1, pc), set: (v: number) => { cfg.snowfall = v; ambience(); } }],
   sound: [vol("Загальна гучність", "master"), vol("Мотор", "engine"), vol("Вихлоп", "exhaust"), vol("Вітер", "wind"), vol("Сніг і шини", "snow"), vol("Удари", "impacts"), vol("Двірники", "wipers"), vol("Музика", "music"), { label: "Магнітола", button: "Додати свої треки", press: () => $("files").click() }, { label: "", button: "Наступний трек", press: () => { sound.play(sound.index + 1); if (sound.index >= 0) toast(sound.tracks[sound.index].name); } }],
 };
 function rows(tab: string) {
@@ -102,7 +106,7 @@ addEventListener("keydown", e => {
   const k = KEYS[e.code];
   if (k && (phase === "drive" || (phase === "menu" && k === "gas"))) { e.preventDefault(); if (phase === "menu" && !e.repeat) start(); held[k] = true; return; }
   if (e.repeat) return;
-  if (e.code === "Escape") pause(); else if (e.code === "KeyR" && phase !== "menu") { newRun(); go("drive"); } else if (e.code === "KeyE") cabin.glass.wipe();
+  if (e.code === "Escape") pause(); else if (e.code === "KeyR" && phase !== "menu") { newRun(); go("drive"); } else if (e.code === "KeyE") { setWipers(cfg.wipers + 1); keep(); }
   else if (e.code === "KeyM") $("mute").click(); else if (e.code === "KeyL") $("full").click(); else if (e.code === "KeyV") $("rec").click(); else if (e.code === "KeyH") { cfg.hud = !cfg.hud; go(phase); }
 });
 addEventListener("keyup", e => { const k = KEYS[e.code]; if (k) held[k] = false; });
@@ -119,6 +123,15 @@ $("mute").onclick = () => { cfg.sound = !cfg.sound; void sound.start(); labels()
 $("full").onclick = () => { if (document.fullscreenElement) void document.exitFullscreen(); else document.documentElement.requestFullscreen?.().then(() => (screen.orientation as unknown as { lock?(o: string): Promise<void> }).lock?.("landscape")).catch(() => undefined); };
 $<HTMLInputElement>("files").onchange = e => { void sound.start(); const f = (e.target as HTMLInputElement).files; if (f?.length) { sound.addFiles(f); toast(`Додано треків: ${f.length}`); } };
 addEventListener("hashchange", () => { readHash(); newRun(); go("menu"); });
+
+$("wipers").onclick = () => { setWipers(cfg.wipers + 1); keep(); };
+addEventListener("pointerdown", () => { if (sound.ctx && sound.ctx.state !== "running") void sound.ctx.resume(); }, { passive: true });
+$<HTMLInputElement>("emblem").onchange = e => {
+  // The player's own picture for the wheel boss: kept in this browser, never uploaded.
+  const f = (e.target as HTMLInputElement).files?.[0]; if (!f) return; const img = new Image(), url = URL.createObjectURL(f);
+  img.onload = () => { const c = document.createElement("canvas"), g = c.getContext("2d")!, q = Math.min(img.width, img.height); c.width = c.height = 256; g.beginPath(); g.arc(128, 128, 128, 0, 7); g.clip(); g.drawImage(img, (img.width - q) / 2, (img.height - q) / 2, q, q, 0, 0, 256, 256); URL.revokeObjectURL(url); cfg.badge = c.toDataURL("image/png"); ambience(); keep(); toast("Емблему змінено"); };
+  img.onerror = () => toast("Не вдалося відкрити картинку"); img.src = url; (e.target as HTMLInputElement).value = "";
+};
 
 // --- video capture ---
 let recorder: MediaRecorder | null = null;
@@ -190,7 +203,7 @@ function draw(dt: number, alpha: number, out: THREE.WebGLRenderTarget | null = n
   inv.copy(cabM).invert(); cabinUniforms.uCam.value.copy(eye);
   lights.uHeadPos.value.set(0, 0.68, -2.1).applyMatrix4(carM); const e = carM.elements; lights.uHeadRight.value.set(e[0], e[1], e[2]); lights.uHeadUp.value.set(e[4], e[5], e[6]); lights.uHeadFwd.value.set(-e[8], -e[9], -e[10]); lights.uHead.value += ((car.crashed ? 0.35 : 1) - lights.uHead.value) * Math.min(1, dt * 6);
   world.sample(new THREE.Vector3(0, 0.4, -9).applyMatrix4(carM), snowCol); snowCol.multiplyScalar(0.42).add(new THREE.Color(0.055, 0.052, 0.046)); world.sample(new THREE.Vector3(-4, 0.4, 0).applyMatrix4(carM), sideCol); sideCol.multiplyScalar(0.4);
-  cabin.light(inv, snowCol, sideCol); cabin.update(car, dt, cfg.hands); cabin.cluster.update(car, metres, dt, TEMPERATURE); cabin.monitor.update(track, car, metres, dt, TEMPERATURE); cabin.glass.update(renderer, dt, car.speed);
+  cabin.light(inv, snowCol, sideCol); cabin.update(car, dt); cabin.cluster.update(car, metres, dt, TEMPERATURE); cabin.monitor.update(track, car, metres, dt, TEMPERATURE); cabin.glass.update(renderer, dt, car.speed);
 
   // Lens: 36 mm wide equivalent, a touch wider at speed; wide phones gain width, not lose height.
   const want = cfg.speedLens ? 1 + 0.13 * step01(75, 150, car.speed * 3.6) : 1; lens += (want - lens) * (1 - Math.exp(-dt * 1.6));
@@ -221,14 +234,14 @@ function resize() {
 let last = 0, debt = 0, slow = 0, quick = 0;
 function tick(now: number) {
   requestAnimationFrame(tick); const raw = (now - last) / 1000; last = now; const dt = clamp(raw, 0, 0.1); resize();
-  if (phase === "pause" || phase === "over") { sound.update(car, 0, phase === "over" && !cfg.sound); if (phase === "over") time += dt; draw(phase === "over" ? dt : 0, 1); return; }
+  if (phase === "pause" || phase === "over") { sound.update(car, 0, phase === "over"); if (phase === "over") time += dt; draw(phase === "over" ? dt : 0, 1); return; }
   time += dt; readInput(); if (phase === "menu") Object.assign(input, { steer: 0, throttle: 0, brake: 0, handbrake: 0 });
   debt += dt; while (debt >= STEP && (phase === "drive" || phase === "menu")) { advance(); debt -= STEP; }
   draw(dt, clamp(debt / STEP, 0, 1)); if (phase === "drive") hud(dt); sound.update(car, cabin.glass.motion, phase === "drive");
   // Automatic resolution: back off when frames run long, recover slowly.
   if (cfg.quality === "auto" && raw < 0.2) { slow = raw > 1 / 42 ? slow + raw : Math.max(0, slow - raw * 0.5); quick = raw < 1 / 56 ? quick + raw : 0; if (slow > 1 && scale > 0.5) { scale = Math.max(0.5, scale - 0.1); slow = 0; quick = 0; } else if (quick > 14 && scale < 1) { scale = Math.min(1, scale + 0.1); quick = 0; } }
 }
-readHash(); newRun(); resize(); go("menu");
+readHash(); newRun(); resize(); ambience(); setWipers(cfg.wipers); go("menu");
 canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); toast("Відеокарта перезапустилася. Онови сторінку"); });
 requestAnimationFrame(t => { last = t; tick(t); const l = $("load"); l.style.opacity = "0"; setTimeout(() => l.remove(), 700); });
 

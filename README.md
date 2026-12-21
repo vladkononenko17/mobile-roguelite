@@ -149,11 +149,11 @@ In Ukrainian. A night drive on a snow-covered forest road, seen from the driver'
 
 - **Handling** (`zimnik/src/physics.ts`): a rigid body on four load-sensitive tyres at 120 Hz, with weight transfer, ruts, snow banks, a slipping rear axle, a handbrake and an optional slide helper. The constants in `TUNE` were fitted to telemetry of reference manoeuvres; `tests/zimnik.test.mjs` keeps them there and also drives whole stages with an autopilot.
 - **Road** (`track.ts`): bends, hills, camber, clearings, street lamps, markers and trees, all derived from the seed.
-- **Picture** (`light.ts`, `world.ts`, `trees.ts`, `cabin.ts`, `arms.ts`, `glass.ts`, `post.ts`): lamp glow in the haze is integrated per pixel; light enters the cabin only through the windows; the three mirrors reflect a real rear view; flakes stick to the windscreen until the wipers clear them.
+- **Picture** (`light.ts`, `world.ts`, `trees.ts`, `cabin.ts`, `trim.ts`, `surface.ts`, `glass.ts`, `post.ts`): lamp glow in the haze is integrated per pixel; light enters the cabin only through the windows; the three mirrors reflect a real rear view; flakes stick to the windscreen until the wipers clear them.
 - **Sound** (`audio.ts`): the engine is a set of crank-synchronous loops rendered by an offline model of a 3.0 straight six (`scripts/zimnik-engine`, original work; rebuild with `python3 scripts/zimnik-engine/build.py`), blended by revs and load; wind, snow and knocks are synthesised. Your own tracks play through the car stereo.
 - **Origin:** the idea and the feel follow the public web demo "−34°" by mamon.xx. The code, models and textures here are written from scratch; none of the demo's files are included. The cabin carries no maker's badges.
 
-Keys: W/S or arrows, A/D steer, Space handbrake, E wipers, drag to look around, H hide the HUD, V record a video, R restart, Esc pause and settings. Gamepads and touch work too.
+Keys: W/S or arrows, A/D steer, Space handbrake, E wiper switch (off, interval, slow, fast), drag to look around, H hide the HUD, V record a video, R restart, Esc pause and settings. Gamepads and touch work too.
 
 ## «З гірки!» (zhirky)
 
