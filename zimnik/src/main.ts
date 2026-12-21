@@ -68,7 +68,7 @@ function finish(title: string, text: string) { $("p-title").textContent = title;
 function summary() { return `${far(metres)} за ${clock(runTime)}\nНайдовший занос ${Math.round(car.longestSlide)} м, кут до ${Math.round(car.bestSlide)}°`; }
 
 // --- settings ---
-type Row = { label: string; min: number; max: number; step: number; get(): number; set(v: number): void; text(v: number): string } | { label: string; options: [string, string][]; get(): string; set(v: string): void } | { label: string; button: string; press(): void };
+type Row = { label: string; min: number; max: number; step: number; get(): number; set(v: number): void; text(v: number): string } | { label: string; options: [string, string][]; get(): string; set(v: string): void } | { label: string; button: string; press(): void } | { label: string; info(): string };
 const num = (label: string, key: "focal" | "seatX" | "seatY" | "seatZ" | "pitch" | "lean" | "shake" | "snowfall" | "glow", min: number, max: number, step: number, text: (v: number) => string): Extract<Row, { min: number }> => ({ label, min, max, step, text, get: () => cfg[key], set: (v: number) => { cfg[key] = v; } });
 const flag = (label: string, key: "speedLens" | "optics" | "assist" | "hud"): Row => ({ label, options: [["1", "Увімкнено"], ["0", "Вимкнено"]], get: () => (cfg[key] ? "1" : "0"), set: (v: string) => { cfg[key] = v === "1"; } });
 const vol = (label: string, key: keyof Settings["mix"]): Row => ({ label, min: 0, max: 1, step: 0.05, get: () => cfg.mix[key], set: (v: number) => { cfg.mix[key] = v; }, text: v => `${Math.round(v * 100)}%` });
@@ -76,22 +76,23 @@ const cm = (v: number) => `${v > 0 ? "+" : ""}${v} см`, pc = (v: number) => `$
 const WIPER_NAMES = ["вимк.", "інтервал", "повільно", "швидко"];
 function setWipers(m: number) { cfg.wipers = (m + 4) % 4; cabin.glass.mode = cfg.wipers; if (cfg.wipers) cabin.glass.wipe(); $("wipers").innerHTML = `Двірники <b>${WIPER_NAMES[cfg.wipers]}</b>`; }
 /** Pushes the settings that live outside the frame loop into the scene. */
-function ambience() { world.setSnowfall(cfg.snowfall); cabin.glass.snowfall = cfg.snowfall; cabin.setGlow(cfg.glow); cabin.setBadge(cfg.badge); }
+function ambience() { world.setSnowfall(cfg.snowfall); cabin.glass.snowfall = cfg.snowfall; cabin.setGlow(cfg.glow); cabin.setBadge(cfg.badge); sound.small = cfg.speaker === "small" || (cfg.speaker === "auto" && touch); }
 const TABS: Record<string, Row[]> = {
   view: [
     { label: "Якість", options: [["auto", "Авто"], ["high", "Висока · 1080p"], ["medium", "Середня · 720p"], ["low", "Низька · 540p"]], get: () => cfg.quality, set: (v: string) => { cfg.quality = v as Settings["quality"]; scale = 1; } },
     num("Фокусна відстань", "focal", 14, 35, 0.5, v => `${v} мм`), num("Ліворуч / праворуч", "seatX", -10, 10, 1, cm), num("Нижче / вище", "seatY", -8, 8, 1, cm), num("Назад / вперед", "seatZ", -12, 10, 1, cm), num("Нахил погляду", "pitch", -8, 8, 0.5, v => `${v > 0 ? "+" : ""}${v}°`),
     num("Нахил голови", "lean", 0, 2, 0.05, pc), num("Трясіння від ударів", "shake", 0, 2, 0.05, pc), { ...num("Підсвітка салону", "glow", 0, 2, 0.1, pc), set: (v: number) => { cfg.glow = v; ambience(); } }, { label: "Емблема на кермі", button: "Своя картинка", press: () => $("emblem").click() }, flag("Ширший кадр на швидкості", "speedLens"), flag("Оптика об’єктива", "optics"),
-    { label: "", button: "Повернути типовий вигляд", press: () => { const { mix: _m, quality: _q, sound: _s, wipers: _w, ...rest } = DEFAULTS; void _m; void _q; void _s; void _w; Object.assign(cfg, rest); ambience(); rows("view"); } },
+    { label: "", button: "Повернути типовий вигляд", press: () => { const { mix: _m, quality: _q, sound: _s, wipers: _w, speaker: _p, ...rest } = DEFAULTS; void _m; void _q; void _s; void _w; void _p; Object.assign(cfg, rest); ambience(); rows("view"); } },
   ],
   drive: [flag("Допомога в заносі", "assist"), flag("Показувати прилади на екрані", "hud"), { label: "Двірники", options: WIPER_NAMES.map((n, i) => [String(i), n] as [string, string]), get: () => String(cfg.wipers), set: (v: string) => { setWipers(Number(v)); } }, { ...num("Снігопад", "snowfall", 0, 2, 0.1, pc), set: (v: number) => { cfg.snowfall = v; ambience(); } }],
-  sound: [vol("Загальна гучність", "master"), vol("Мотор", "engine"), vol("Вихлоп", "exhaust"), vol("Вітер", "wind"), vol("Сніг і шини", "snow"), vol("Удари", "impacts"), vol("Двірники", "wipers"), vol("Музика", "music"), { label: "Магнітола", button: "Додати свої треки", press: () => $("files").click() }, { label: "", button: "Наступний трек", press: () => { sound.play(sound.index + 1); if (sound.index >= 0) toast(sound.tracks[sound.index].name); } }],
+  sound: [{ label: "Динаміки", options: [["auto", "Авто"], ["small", "Телефон або ноутбук"], ["full", "Навушники або колонки"]], get: () => cfg.speaker, set: (v: string) => { cfg.speaker = v as Settings["speaker"]; ambience(); } }, vol("Загальна гучність", "master"), vol("Мотор", "engine"), vol("Вихлоп", "exhaust"), vol("Вітер", "wind"), vol("Сніг і шини", "snow"), vol("Удари", "impacts"), vol("Двірники", "wipers"), vol("Музика", "music"), { label: "Магнітола", button: "Додати свої треки", press: () => $("files").click() }, { label: "", button: "Наступний трек", press: () => { sound.play(sound.index + 1); if (sound.index >= 0) toast(sound.tracks[sound.index].name); } }, { label: "Стан звуку", info: () => sound.report() }],
 };
 function rows(tab: string) {
   document.querySelectorAll<HTMLElement>("[data-tab]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tab === tab)));
   $("settings").replaceChildren(...TABS[tab].map((r, i) => {
     const d = document.createElement("div"), l = document.createElement("label"); d.className = "set"; l.textContent = r.label; l.htmlFor = `set${i}`; d.append(l);
-    if ("button" in r) { const b = document.createElement("button"); b.id = `set${i}`; b.textContent = r.button; b.onclick = () => { r.press(); keep(); }; d.append(b); }
+    if ("info" in r) { const o = document.createElement("output"); o.className = "info"; o.id = `set${i}`; const show = () => { o.textContent = r.info(); if (d.isConnected) setTimeout(show, 1000); }; o.textContent = r.info(); setTimeout(show, 1000); d.append(o); }
+    else if ("button" in r) { const b = document.createElement("button"); b.id = `set${i}`; b.textContent = r.button; b.onclick = () => { r.press(); keep(); }; d.append(b); }
     else if ("options" in r) { const s = document.createElement("select"); s.id = `set${i}`; for (const [v, t] of r.options) s.add(new Option(t, v)); s.value = r.get(); s.onchange = () => { r.set(s.value); keep(); }; d.append(s); }
     else { const n = document.createElement("input"), o = document.createElement("output"); n.type = "range"; n.id = `set${i}`; n.min = String(r.min); n.max = String(r.max); n.step = String(r.step); n.value = String(r.get()); o.textContent = r.text(r.get()); n.oninput = () => { r.set(Number(n.value)); o.textContent = r.text(Number(n.value)); keep(); }; d.append(n, o); }
     return d;

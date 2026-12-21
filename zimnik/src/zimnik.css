@@ -34,3 +34,4 @@ body.touch .speed { bottom: auto; right: auto; left: 50%; transform: translateX(
 @media (orientation: portrait) { #touch button { width: 62px; height: 62px; font-size: 11px; } #touch .gas { width: 66px; height: 88px; } #touch div { gap: 6px; } #note { top: 74px; } body.touch .speed { bottom: 124px; } body.touch #state { bottom: 186px; } body.menu::before { background: linear-gradient(0deg, #020304e6 30%, transparent 72%); } }
 #wipers { position: fixed; z-index: 5; top: calc(max(16px, env(safe-area-inset-top)) + 54px); left: max(22px, env(safe-area-inset-left)); padding: 5px 12px; min-height: 36px; font-size: 13px; color: var(--dim); opacity: .9; } #wipers b { color: var(--ink); font-weight: 600; margin-left: 4px; }
 @media (max-height: 460px) { #wipers { min-height: 40px; } }
+.set .info { grid-column: 2/4; text-align: left; font-size: 13px; }
