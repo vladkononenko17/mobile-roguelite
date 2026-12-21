@@ -145,7 +145,7 @@ Controls: drag to move the map, pinch or wheel to zoom, tap to select. For playt
 
 ## «Зимник» (zimnik)
 
-A night drive on a snow-covered forest road, seen from the driver's seat of a large early-2000s SUV. Served at `/mobile-roguelite/zimnik/`. Two modes: an endless rally on a seeded road (`#rally=12C8659E` is a shareable link) and a 2.5 km sprint against the clock.
+In Ukrainian. A night drive on a snow-covered forest road, seen from the driver's seat of a large early-2000s SUV. Served at `/mobile-roguelite/zimnik/`. Two modes: an endless rally on a seeded road (`#rally=12C8659E` is a shareable link) and a 2.5 km sprint against the clock.
 
 - **Handling** (`zimnik/src/physics.ts`): a rigid body on four load-sensitive tyres at 120 Hz, with weight transfer, ruts, snow banks, a slipping rear axle, a handbrake and an optional slide helper. The constants in `TUNE` were fitted to telemetry of reference manoeuvres; `tests/zimnik.test.mjs` keeps them there and also drives whole stages with an autopilot.
 - **Road** (`track.ts`): bends, hills, camber, clearings, street lamps, markers and trees, all derived from the seed.
