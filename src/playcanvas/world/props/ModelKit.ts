@@ -24,6 +24,8 @@ export interface SpawnOptions {
   tiltZ?: number;
   /** Skip the collider (e.g. a piece placed outside the playable area). */
   noCollider?: boolean;
+  /** false: this copy casts no shadow even if its model does (e.g. trees deep in a belt, out of play). */
+  shadows?: boolean;
 }
 
 interface Template {
@@ -121,6 +123,12 @@ export class ModelKit<Id extends string> {
     const model = template.entity.clone();
     model.setLocalScale(sx, sy, sz);
     if (options.tiltX || options.tiltZ) model.setLocalEulerAngles(options.tiltX ?? 0, 0, options.tiltZ ?? 0);
+    if (options.shadows === false && (this.defs[id].shadows ?? true)) {
+      for (const render of model.findComponents("render") as RenderComponent[]) {
+        render.castShadows = false;
+        render.batchGroupId = this.flatGroup;
+      }
+    }
     root.addChild(model);
     root.setLocalPosition(x, options.y ?? 0, z);
     root.setLocalEulerAngles(0, yawDeg, 0);
@@ -172,6 +180,13 @@ export class ModelKit<Id extends string> {
       // Winter kit: soot-dark burnt-out variants, and the snow caps a cold white.
       if (material.name.endsWith("_charred")) material.diffuse = new Color(k * 0.2, k * 0.18, k * 0.17);
       if (material.name === "snow") material.diffuse = new Color(k * 0.9, k * 0.94, k);
+    }
+    // Cut-outs that never cut out draw opaque: bark textures carry no alpha, and an untextured
+    // material at or above its cutoff never discards a pixel. A pixel that may be discarded costs on a
+    // phone GPU (it cannot hide what is behind it early), and trees are thousands of triangles each.
+    if (material.alphaTest > 0 && (/bark/i.test(material.name) || (!material.opacityMap && material.opacity >= material.alphaTest))) {
+      material.alphaTest = 0;
+      material.opacityMap = null;
     }
     if (material.name === "accent") {
       // Painted trim that also glows a little: the level tints it (ShipLevel: one colour per sector).

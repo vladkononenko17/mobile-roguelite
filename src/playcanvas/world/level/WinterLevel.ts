@@ -173,8 +173,11 @@ export function buildWinterLevel(kit: ModelKit<WinterModel>): Entity {
     edge(r.x1 + 0.5, (r.z0 + r.z1) / 2, 1, r.z1 - r.z0 + 2);
   };
   const PINES: WinterModel[] = ["pineSnowA", "pineSnowB", "pine", "pineTall", "pineSnowA", "pineSnowB", "pineSnowC"];
+  // Only the pines in play (and the belts' front row, which blocks) cast shadows: the ones deep in a
+  // belt are out of play, but they would fill the shadow pass with tens of thousands of cut-out
+  // needle triangles each frame.
   const pineAt = (x: number, z: number, scale = 1, collide = true) =>
-    place(PINES[Math.floor(random() * PINES.length)], x, z, random() * 360, { scale: scale * (0.85 + random() * 0.4), noCollider: !collide });
+    place(PINES[Math.floor(random() * PINES.length)], x, z, random() * 360, { scale: scale * (0.85 + random() * 0.4), noCollider: !collide, shadows: collide });
   /** A belt of pines `depth` deep along a->b, offset to one side (`side` = +1 left of the direction). */
   const treeBelt = (ax: number, az: number, bx: number, bz: number, depth: number, side: 1 | -1, density = 1) => {
     const len = Math.hypot(bx - ax, bz - az), dx = (bx - ax) / len, dz = (bz - az) / len;
