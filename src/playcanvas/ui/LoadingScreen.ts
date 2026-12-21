@@ -69,7 +69,12 @@ export class LoadingScreen {
     this.finished = true;
     window.setTimeout(() => {
       this.root.classList.add("done");
-      window.setTimeout(() => cancelAnimationFrame(this.raf), 600);
+      // Gone for good once faded: an invisible full-screen layer over the canvas, with the bar's
+      // endless shimmer still running in it, would cost every frame of the game.
+      window.setTimeout(() => {
+        cancelAnimationFrame(this.raf);
+        this.root.style.display = "none";
+      }, 600);
     }, 350);
   }
 

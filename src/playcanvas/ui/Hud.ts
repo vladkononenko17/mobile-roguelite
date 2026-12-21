@@ -611,12 +611,12 @@ export class Hud {
       this.shownLevel = level;
       this.xpLevel.textContent = `LV ${level}`;
     }
-    this.xpFill.style.width = `${Math.min(100, (100 * xp) / needed)}%`;
+    setWidth(this.xpFill, Math.min(100, (100 * xp) / needed));
   }
 
   /** Wave name small, the timer (or BOSS / CLEAR) large, wave progress along the plate's bottom edge. */
   setWave(label: string, progress: number, right: string): void {
-    this.levelFill.style.width = `${Math.round(progress * 100)}%`;
+    setWidth(this.levelFill, Math.round(progress * 100));
     if (this.levelName.textContent !== label) this.levelName.textContent = label;
     if (this.timer.textContent !== right) {
       this.timer.textContent = right;
@@ -661,10 +661,11 @@ export class Hud {
   }
 
   setBoss(name: string | null, fraction = 0): void {
-    this.boss.style.display = name ? "block" : "none";
+    const display = name ? "block" : "none";
+    if (this.boss.style.display !== display) this.boss.style.display = display;
     if (!name) return;
-    this.bossName.textContent = name;
-    this.bossBar.style.width = `${Math.max(0, fraction) * 100}%`;
+    if (this.bossName.textContent !== name) this.bossName.textContent = name;
+    setWidth(this.bossBar, Math.max(0, fraction) * 100);
   }
 
   /**
@@ -693,6 +694,9 @@ export class Hud {
     if (text.textContent !== b.text) text.textContent = b.text;
   }
 
+  /** The recharge value last written to the dash button. */
+  private dashCd = "";
+
   /** Dash button: shown in play; charges as pips, `cooldown` (0..1) the part of a recharge still to go. */
   setDash(visible: boolean, charges: number, max: number, cooldown: number): void {
     const el = this.root.querySelector<HTMLElement>(".dash")!;
@@ -703,7 +707,13 @@ export class Hud {
       el.classList.toggle("empty", charges <= 0);
       el.querySelector(".pips")!.innerHTML = max > 1 ? Array.from({ length: max }, (_, i) => `<i class="${i < charges ? "full" : ""}"></i>`).join("") : "";
     }
-    el.style.setProperty("--cd", charges >= max ? "0" : cooldown.toFixed(3));
+    // The recharge ring in 1% steps: a new value repaints the button (a conic gradient with a shadow)
+    // over the canvas, so not every frame.
+    const cd = charges >= max ? "0" : (Math.ceil(cooldown * 100) / 100).toFixed(2);
+    if (cd !== this.dashCd) {
+      this.dashCd = cd;
+      el.style.setProperty("--cd", cd);
+    }
   }
 
   /** Owned gadgets as small icons with their level under the ammo plate. */
@@ -947,7 +957,8 @@ export class Hud {
     this.pointer.style.display = "block";
     this.pointer.style.transform = `translate(${cx + dx * t}px, ${cy + dy * t}px)`;
     this.pointerTip.style.transform = `rotate(${Math.atan2(dy, dx)}rad) translateX(19px)`;
-    this.pointerText.textContent = `${Math.round(this.pointerDistance)}m`;
+    const metres = `${Math.round(this.pointerDistance)}m`;
+    if (this.pointerText.textContent !== metres) this.pointerText.textContent = metres;
   }
 
   /** Opens the modal with a title, text, optional cards (each a button) and optional actions. */
@@ -1125,3 +1136,16 @@ export class Hud {
     return this.overlay.classList.contains("open");
   }
 }
+
+/**
+ * A bar's width in percent, written only when it moves by a tenth of a percent or more: the HUD is
+ * fed every frame, and each style write re-lays and repaints the plate over the canvas.
+ */
+function setWidth(el: HTMLElement, percent: number): void {
+  const value = `${(Math.round(percent * 10) / 10).toFixed(1)}%`;
+  // Compared with what was written (the style reads back normalised: "45%" for "45.0%").
+  if (widths.get(el) === value) return;
+  widths.set(el, value);
+  el.style.width = value;
+}
+const widths = new WeakMap<HTMLElement, string>();
