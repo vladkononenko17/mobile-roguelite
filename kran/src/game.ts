@@ -188,7 +188,7 @@ export class ClawGame {
     while (placed < N) {
       const x = IN.x0 + 0.06 + r() * (IN.x1 - IN.x0 - 0.12);
       const z = IN.shelfWall + 0.06 + r() * (IN.z1 - IN.shelfWall - 0.12);
-      if (x < CHUTE.x1 + 0.05 && z > CHUTE.z0 - 0.05) continue;
+      if (x < CHUTE.x1 + 0.1 && z > CHUTE.z0 - 0.1) continue;
       const kind = pick();
       const variant = (r() * 6) | 0;
       const scale = [1.0, 1.12, 1.25][(r() * 3) | 0];
@@ -263,7 +263,7 @@ export class ClawGame {
     // the hold strength once the claw is up: usually a bit weak, sometimes enough,
     // and a strong claw after the machine has taken a fair amount without a win
     const payout = this.spentSinceWin >= 200 && this.rand() < 0.6;
-    this.holdRoll = payout ? 2.4 : 0.6 + this.rand() * 0.95;
+    this.holdRoll = payout ? 2.4 : 0.7 + this.rand() * 0.95;
     this.events.push({ type: "start" });
   }
 
@@ -371,7 +371,7 @@ export class ClawGame {
           this.setGripForce(this.held.pickForce + (hold - this.held.pickForce) * k);
         }
         const weak = Math.max(0, 1 - this.holdRoll);
-        this.openA = this.gripA + weak * 0.22 * k + (this.blockedAny() ? 0.08 * k : 0);
+        this.openA = this.gripA + weak * 0.22 * k + (this.held ? 0 : 0.3 * k);
         if (this.phaseT > 0.5) {
           const dx = GANTRY.homeX - this.tx, dz = GANTRY.homeZ - this.tz;
           const d = Math.hypot(dx, dz);
@@ -439,10 +439,6 @@ export class ClawGame {
       e.maxForce = f * DT;
       e.minForce = -f * DT;
     }
-  }
-
-  private blockedAny(): boolean {
-    return this.blocked.some((b) => b !== null) && !this.held;
   }
 
   /** Where the palm is and how the claw is tilted, for this cable length and swing. */
@@ -562,7 +558,7 @@ export class ClawGame {
     const quality = (n === 3 ? 1 : 0.72) * centre * fit * below;
     if ((globalThis as { KRAN_DEBUG?: boolean }).KRAN_DEBUG) console.log("grip", n, d.toFixed(3), thick.toFixed(3), centre.toFixed(2), fit, below, this.openA.toFixed(2));
     const wgt = best.spec.mass * 9.82;
-    const pickForce = wgt * (1.6 + 2.4 * quality);
+    const pickForce = wgt * (2 + 3 * quality);
     const holdForce = wgt * quality * this.holdRoll * 1.2;
     // grip point: on the claw axis, between the prongs, clamped inside the toy
     const gripWorld = this.palmPos.clone().add(new THREE.Vector3(0, -0.055, 0).applyQuaternion(this.clawQuat));

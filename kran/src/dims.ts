@@ -30,7 +30,7 @@ export const CHUTE = {
   x1: -0.15,
   z0: 0.18,
   z1: IN.z1,
-  wallH: 0.13,
+  wallH: 0.17,
   /** Bottom of the shaft, where the prize lands behind the flap. */
   bottom: 0.3,
 };
