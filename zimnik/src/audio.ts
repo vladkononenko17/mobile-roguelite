@@ -54,22 +54,52 @@ function bodyResponse(c: BaseAudioContext): AudioBuffer {
 }
 
 export class Sound {
-  ctx: AudioContext | null = null; readonly music = new Audio(); tracks: { name: string; url: string }[] = []; index = -1;
+  ctx: AudioContext | null = null; music: HTMLAudioElement; tracks: { name: string; url: string }[] = []; index = -1;
   private g: Record<string, GainNode> = {}; private f: Record<string, BiquadFilterNode> = {}; private six: AudioWorkletNode | null = null;
   private master!: GainNode; private record: MediaStreamAudioDestinationNode | null = null; private noise!: AudioBuffer; private wiping = 0; private muted = false; private mix: Mix; private opening: Promise<void> | null = null;
   private tape: MediaElementAudioSourceNode | null = null; private probe: AnalyserNode | null = null; private heard = 0; private looked = 0; private last: Record<string, number> = {}; private sources: AudioBufferSourceNode[] = [];
-  constructor(mix: Mix) { this.mix = mix; this.music.addEventListener("ended", () => this.play(this.index + 1)); }
+  private live = false; private loaded = new WeakSet<BaseAudioContext>(); private moved = 0; private beat = -1; private spare: AudioContext | null = null;
+  constructor(mix: Mix) { this.mix = mix; this.music = this.player(); }
 
+  /** Fetch and decode the engine while the menu is up, so it speaks the moment the car moves. */
+  preload() { void loadLoops().catch(() => undefined); }
   start(): Promise<void> {
-    if (this.ctx) { void this.ctx.resume(); return this.opening!; }
-    const c = (this.ctx = new AudioContext({ latencyHint: 0.09 })); void c.resume(); return (this.opening = this.build(c));
+    if (this.ctx) { this.wake(); return this.opening!; }
+    // Ask phones to treat the game like a player: fewer interruptions, and the ringer switch does not mute it.
+    const s = (navigator as unknown as { audioSession?: { type: string } }).audioSession; if (s) try { s.type = "playback"; } catch { /* older systems */ }
+    return this.open();
   }
+  private context() { const c = new AudioContext({ latencyHint: 0.09 }); void c.resume().catch(() => undefined); return c; }
+  private open(c = this.context()) {
+    this.ctx = c; this.moved = performance.now(); this.beat = -1;
+    c.onstatechange = () => { if (c === this.ctx && c.state !== "running" && !document.hidden) this.wake(); };
+    return (this.opening = this.build(c));
+  }
+  /** The system can stop a page's sound at any moment and only gives it back inside a real touch.
+   *  Every touch and key therefore checks that the audio clock moves. One touch has to be enough, so a spare
+   *  context is opened inside it: if the old one has not come back shortly after, the spare takes over. */
+  wake(gesture = false) {
+    const c = this.ctx; if (!c || !(c.state !== "running" || performance.now() - this.moved > 700)) return;
+    void c.resume().catch(() => undefined); if (!gesture || this.spare) return;
+    this.stats.woken++; const spare = (this.spare = this.context()), at = c.currentTime;
+    setTimeout(() => {
+      this.spare = null;
+      if (c !== this.ctx || (c.state === "running" && c.currentTime > at) || spare.state !== "running") { void spare.close().catch(() => undefined); return; }
+      this.stats.rebuilt++; c.onstatechange = null; void c.close().catch(() => undefined);
+      this.g = {}; this.six = null; this.probe = null; this.record = null; this.sources = []; this.last = {}; this.live = false;
+      if (this.tape) { const src = this.music.currentSrc, from = this.music.currentTime, on = !this.music.paused; this.music.pause(); this.tape = null; this.music = this.player(); if (src) { this.music.src = src; this.music.currentTime = from; if (on) void this.music.play().catch(() => undefined); } }
+      void this.open(spare);
+    }, 400);
+  }
+  private player() { const m = new Audio(); m.addEventListener("ended", () => this.play(this.index + 1)); return m; }
   /** Wires the whole mix into any context; tests render it offline. */
   async build(c: BaseAudioContext) {
+    const current = () => !(c instanceof AudioContext) || c === this.ctx;
     const gain = (key: string, v = 0) => { const g = c.createGain(); g.gain.value = v; return (this.g[key] = g); };
     const filter = (key: string, type: BiquadFilterType, freq: number, q = 0.7, db = 0) => { const f = c.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q; f.gain.value = db; return (this.f[key] = f); };
     let ready = false;
-    try { const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" })); await c.audioWorklet.addModule(url); URL.revokeObjectURL(url); ready = true; } catch (e) { console.warn("No audio worklets here", e); }
+    try { if (!this.loaded.has(c)) { const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" })); await c.audioWorklet.addModule(url); URL.revokeObjectURL(url); this.loaded.add(c); } ready = true; } catch (e) { console.warn("No audio worklets here", e); }
+    if (!current()) return;
     this.master = gain("master"); const out = gain("out", 1); out.connect(c.destination);
     if (ready) this.master.connect(new AudioWorkletNode(c, "guard", { outputChannelCount: [2] })).connect(out); else this.master.connect(out);
     if (this.record) out.connect(this.record);
@@ -86,8 +116,9 @@ export class Sound {
     gain("exhaust").connect(filter("tail", "lowpass", 420, 0.8)).connect(filter("boom", "peaking", 105, 1.1, 4)).connect(this.master);
     const hp = filter("musicLow", "highpass", 70), sh = filter("musicHigh", "highshelf", 4500, 0.7, -7); hp.connect(sh).connect(gain("music")).connect(this.master);
     if (c instanceof AudioContext) { this.tape ??= c.createMediaElementSource(this.music); this.tape.disconnect(); this.tape.connect(hp); }
+    this.live = true;
     if (ready) try {
-      const l = await loadLoops();
+      const l = await loadLoops(); if (!current()) return;
       this.six = new AudioWorkletNode(c, "six", { numberOfInputs: 0, numberOfOutputs: 3, outputChannelCount: [1, 1, 1], processorOptions: { ...l, loops: map.loops } });
       this.six.connect(this.g.engine, 0); this.six.connect(this.g.exhaust, 1); this.six.connect(this.g.near, 2); this.heard = performance.now() + 1500;
     } catch (e) { console.warn("Engine sound is unavailable", e); }
@@ -95,16 +126,20 @@ export class Sound {
   stream() { if (!this.ctx) return null; if (!this.record) { this.record = this.ctx.createMediaStreamDestination(); this.g.out.connect(this.record); } return this.record.stream; }
   setMuted(m: boolean) { this.muted = m; }
 
-  update(car: Car, wiper: number, active: boolean) { if (!this.ctx || !this.master) return; this.apply(car, wiper, active, this.ctx.currentTime); this.watch(active); }
+  update(car: Car, wiper: number, active: boolean) { if (!this.ctx) return; if (this.live) this.apply(car, wiper, active, this.ctx.currentTime); this.watch(active); }
   /** Played through a phone or laptop speaker, which has no low end. */
   small = false;
+  /** Called once when the system has taken the sound away and only a touch can bring it back. */
+  onLost: (() => void) | null = null; private told = false;
   private stats = { rebuilt: 0, woken: 0, stalls: 0 }; private clock = [0, 0];
   /** One line for the settings panel, so a report from a real device says something. */
   report() { const c = this.ctx, s = this.stats; return !c ? "ще не запущено" : `${c.state === "running" ? "працює" : "зупинено"} · ${Math.round(c.sampleRate / 1000)} кГц · пауз ${s.stalls} · пробуджень ${s.woken} · відновлень ${s.rebuilt}${this.six ? "" : " · без мотора"}`; }
   /** Phones sometimes lose the audio route or a filter; notice silence and rebuild the mix. */
   private watch(active: boolean) {
     const now = performance.now(); if (now - this.looked < 250) return; this.looked = now;
-    const c = this.ctx!, m = this.mix; if (c.state !== "running") { this.stats.woken++; void c.resume(); this.heard = now; this.clock = [0, 0]; return; }
+    const c = this.ctx!, m = this.mix; if (c.currentTime !== this.beat) { this.beat = c.currentTime; this.moved = now; this.told = false; }
+    else if (active && !this.told && now - this.moved > 1500) { this.told = true; this.onLost?.(); }
+    if (c.state !== "running") { this.wake(); this.heard = now; this.clock = [0, 0]; return; }
     const [w, a] = this.clock; if (w && now - w < 1500 && (now - w) / 1000 - (c.currentTime - a) > 0.12) this.stats.stalls++; this.clock = [now, c.currentTime];
     if (!active || this.muted || !this.probe || !this.six || m.master * m.engine < 0.02) { this.heard = now; return; }
     const d = new Float32Array(this.probe.fftSize); this.probe.getFloatTimeDomainData(d); if (d.some(x => Math.abs(x) > 1e-5)) { this.heard = now; return; }
@@ -123,7 +158,7 @@ export class Sound {
     const s = m.snow; set(this.g.roll.gain, Math.min(1, v / 26) * 0.13 * s); set(this.g.crunch.gain, Math.min(1, v / 8) * 0.014 * s * (1 + car.skid * 2)); set(this.g.scrub.gain, car.skid * 0.17 * s); set(this.f.scrub.frequency, 420 + v * 16); set(this.g.bank.gain, Math.min(1, car.bank * 1.4) * Math.min(1, v / 9) * 0.6 * s);
     this.wiping += (wiper - this.wiping) * 0.4; set(this.g.wiper.gain, this.wiping * 0.045 * m.wipers, 0.02); set(this.g.music.gain, 0.55 * m.music);
   }
-  event(e: CarEvent) { if (this.ctx && !this.muted && this.master) this.knock(e, this.ctx.currentTime); }
+  event(e: CarEvent) { if (this.live && this.ctx && !this.muted) this.knock(e, this.ctx.currentTime); }
   knock(e: CarEvent, t: number) {
     if (t - (this.last[e.kind] ?? -1) < 0.11) return; this.last[e.kind] = t; const c = this.master.context, k = this.mix.impacts;
     const thump = (f0: number, f1: number, len: number, g: number) => { const o = c.createOscillator(), a = c.createGain(), p = c.createStereoPanner(); p.pan.value = e.side * 0.6; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + len); a.gain.setValueAtTime(g * k, t); a.gain.exponentialRampToValueAtTime(0.0001, t + len); o.connect(a).connect(p).connect(this.master); o.start(t); o.stop(t + len); o.onended = () => p.disconnect(); };
