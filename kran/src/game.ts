@@ -38,6 +38,8 @@ export interface Toy {
   body: CANNON.Body;
   won: boolean;
   wonAt: number;
+  /** Seconds the toy has been almost still: past a moment it is put to sleep. */
+  calm: number;
 }
 
 export type GameEvent =
@@ -116,13 +118,16 @@ export class ClawGame {
   constructor(private rig: MachineRig, bump: THREE.Texture, seed = 1) {
     const w = this.world;
     w.gravity.set(0, -9.82, 0);
-    w.broadphase = new CANNON.SAPBroadphase(w);
+    w.broadphase = new CANNON.NaiveBroadphase();
     w.allowSleep = true;
-    (w.solver as CANNON.GSSolver).iterations = 12;
+    (w.solver as CANNON.GSSolver).iterations = 20;
     w.defaultContactMaterial.friction = 0.55;
     w.defaultContactMaterial.restitution = 0.04;
-    w.defaultContactMaterial.contactEquationStiffness = 2e6;
-    w.defaultContactMaterial.contactEquationRelaxation = 4;
+    // stiff contacts and generous sleep limits: a resting pile must not creep or shimmer
+    w.defaultContactMaterial.contactEquationStiffness = 1e7;
+    w.defaultContactMaterial.contactEquationRelaxation = 3;
+    w.defaultContactMaterial.frictionEquationStiffness = 1e7;
+    w.defaultContactMaterial.frictionEquationRelaxation = 3;
 
     this.buildStatic();
     this.palm = new CANNON.Body({ mass: 0, type: CANNON.Body.KINEMATIC, collisionFilterGroup: G_CLAW, collisionFilterMask: G_TOY });
@@ -204,7 +209,8 @@ export class ClawGame {
       if (placed % 9 === 0) layer++;
     }
     // let the pile settle before anyone sees it
-    for (let i = 0; i < 420; i++) this.world.step(DT);
+    for (let i = 0; i < 900; i++) this.world.step(DT);
+    for (const t of this.toys) t.body.sleep();
     this.settling = false;
     for (const t of this.toys) this.syncToy(t);
   }
@@ -214,13 +220,15 @@ export class ClawGame {
       mass: spec.mass,
       collisionFilterGroup: G_TOY,
       collisionFilterMask: G_STATIC | G_TOY | G_CLAW | G_HELD,
-      linearDamping: 0.12,
-      angularDamping: 0.45,
+      linearDamping: 0.2,
+      angularDamping: 0.8,
       allowSleep: true,
-      sleepSpeedLimit: 0.03,
-      sleepTimeLimit: 0.6,
+      sleepSpeedLimit: 0.15,
+      sleepTimeLimit: 0.35,
     });
     for (const s of spec.shapes) body.addShape(new CANNON.Sphere(s.r), new CANNON.Vec3(s.p.x, s.p.y, s.p.z));
+    // stuffed toys are soft and slow to spin; extra inertia keeps a resting pile from shimmering
+    stiffenInertia(body, 4);
     body.position.set(x, y, z);
     body.quaternion.setFromEuler((r() - 0.5) * 2.4, r() * Math.PI * 2, (r() - 0.5) * 2.4);
     this.world.addBody(body);
@@ -228,7 +236,7 @@ export class ClawGame {
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     this.rig.group.add(mesh);
-    const toy: Toy = { id: this.toys.length, spec, mesh, body, won: false, wonAt: 0 };
+    const toy: Toy = { id: this.toys.length, spec, mesh, body, won: false, wonAt: 0, calm: 0 };
     body.addEventListener("collide", (e: { contact: CANNON.ContactEquation }) => {
       const v = Math.abs(e.contact.getImpactVelocityAlongNormal());
       if (v > 0.6 && this.time - this.lastThud > 0.08) {
@@ -315,6 +323,8 @@ export class ClawGame {
         if (this.phaseT > 0.25) {
           this.L += 0.33 * dt;
           if (this.dropStopped() || this.L >= GANTRY.y - F - 0.02) {
+            // the claw lands in the pile: everything around it can move again
+            for (const t of this.toys) if (!t.won && t.body.position.distanceTo(new CANNON.Vec3(this.palmPos.x, this.palmPos.y, this.palmPos.z)) < 0.2) t.body.wakeUp();
             this.phase = "grab";
             this.phaseT = 0;
             this.blocked = [null, null, null];
@@ -333,7 +343,12 @@ export class ClawGame {
           const res: (Toy | null)[] = [];
           let stuck = 0;
           for (let i = 0; i < 3; i++) {
-            const hit = this.prongHit(i, next, 0.006);
+            let hit = this.prongHit(i, next, 0.006);
+            // a prong only stalls on a toy under the claw; plush off to the side gets shoved aside
+            if (hit && this.axisDist(hit) > 0.07) {
+              hit.body.wakeUp();
+              hit = null;
+            }
             res.push(hit);
             if (hit) stuck++;
           }
@@ -538,6 +553,7 @@ export class ClawGame {
     let best: Toy | null = null;
     let n = 0;
     for (const [t, c] of count) if (c > n || (c === n && best && this.axisDist(t) < this.axisDist(best))) { best = t; n = c; }
+    if ((globalThis as { KRAN_DEBUG?: boolean }).KRAN_DEBUG) console.log("eval", [...count.values()], this.blocked.map((b) => b?.spec.kind ?? "-"), this.openA.toFixed(2));
     if (!best || n < 2) return; // nothing held: maybe something rests on the tips
     // how far the claw axis is from the part of the toy the prongs closed on
     const bq0 = new THREE.Quaternion(best.body.quaternion.x, best.body.quaternion.y, best.body.quaternion.z, best.body.quaternion.w);
@@ -618,6 +634,18 @@ export class ClawGame {
   private afterStep(): void {
     for (const t of this.toys) {
       if (t.won) continue;
+      // a plush that has nearly stopped settles for good (no shimmering pile)
+      const b = t.body;
+      if (b.sleepState !== CANNON.Body.SLEEPING && (!this.held || this.held.toy !== t)) {
+        const still = b.velocity.lengthSquared() < 0.0016 && b.angularVelocity.lengthSquared() < 0.36;
+        t.calm = still ? t.calm + DT : 0;
+        if (t.calm > 0.5) {
+          b.velocity.set(0, 0, 0);
+          b.angularVelocity.set(0, 0, 0);
+          b.sleep();
+          t.calm = 0;
+        }
+      }
       const p = t.body.position;
       if (this.settling && p.y < F && p.x < CHUTE.x1 && p.z > CHUTE.z0) {
         // fell into the chute while the pile was settling: back onto the pile
@@ -672,6 +700,12 @@ export class ClawGame {
   get busy(): boolean {
     return this.phase !== "idle" && this.phase !== "ready";
   }
+}
+
+function stiffenInertia(b: CANNON.Body, k: number): void {
+  b.inertia.scale(k, b.inertia);
+  b.invInertia.set(b.inertia.x > 0 ? 1 / b.inertia.x : 0, b.inertia.y > 0 ? 1 / b.inertia.y : 0, b.inertia.z > 0 ? 1 / b.inertia.z : 0);
+  b.updateInertiaWorld(true);
 }
 
 /** A frozen pile for a decorative machine: settled once, no physics afterwards. */
