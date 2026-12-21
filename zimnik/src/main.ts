@@ -85,7 +85,7 @@ const TABS: Record<string, Row[]> = {
     { label: "", button: "Повернути типовий вигляд", press: () => { const { mix: _m, quality: _q, sound: _s, wipers: _w, speaker: _p, ...rest } = DEFAULTS; void _m; void _q; void _s; void _w; void _p; Object.assign(cfg, rest); ambience(); rows("view"); } },
   ],
   drive: [flag("Допомога в заносі", "assist"), flag("Показувати прилади на екрані", "hud"), { label: "Двірники", options: WIPER_NAMES.map((n, i) => [String(i), n] as [string, string]), get: () => String(cfg.wipers), set: (v: string) => { setWipers(Number(v)); } }, { ...num("Снігопад", "snowfall", 0, 2, 0.1, pc), set: (v: number) => { cfg.snowfall = v; ambience(); } }],
-  sound: [{ label: "Динаміки", options: [["auto", "Авто"], ["small", "Телефон або ноутбук"], ["full", "Навушники або колонки"]], get: () => cfg.speaker, set: (v: string) => { cfg.speaker = v as Settings["speaker"]; ambience(); } }, vol("Загальна гучність", "master"), vol("Мотор", "engine"), vol("Вихлоп", "exhaust"), vol("Вітер", "wind"), vol("Сніг і шини", "snow"), vol("Удари", "impacts"), vol("Двірники", "wipers"), vol("Музика", "music"), { label: "Магнітола", button: "Додати свої треки", press: () => $("files").click() }, { label: "", button: "Наступний трек", press: () => { sound.play(sound.index + 1); if (sound.index >= 0) toast(sound.tracks[sound.index].name); } }, { label: "Стан звуку", info: () => sound.report() }],
+  sound: [{ label: "Динаміки", options: [["auto", "Авто"], ["small", "Телефон або ноутбук"], ["full", "Навушники або колонки"]], get: () => cfg.speaker, set: (v: string) => { cfg.speaker = v as Settings["speaker"]; ambience(); } }, vol("Загальна гучність", "master"), vol("Мотор", "engine"), vol("Вихлоп", "exhaust"), vol("Вітер", "wind"), vol("Сніг і шини", "snow"), vol("Удари", "impacts"), vol("Двірники", "wipers"), vol("Музика", "music"), { label: "Магнітола", button: "Додати свої треки", press: () => $("files").click() }, { label: "", button: "Наступний трек", press: () => { sound.play(sound.index + 1); if (sound.index >= 0) toast(sound.tracks[sound.index].name); } }, { label: "Стан звуку", info: () => `${sound.report()} · версія ${/-([\w-]{8})\.js/.exec(import.meta.url)?.[1] ?? "dev"}` }],
 };
 function rows(tab: string) {
   document.querySelectorAll<HTMLElement>("[data-tab]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tab === tab)));
@@ -112,7 +112,7 @@ addEventListener("keydown", e => {
 });
 addEventListener("keyup", e => { const k = KEYS[e.code]; if (k) held[k] = false; });
 addEventListener("blur", () => { if (phase === "drive") pause(); });
-document.addEventListener("visibilitychange", () => { if (document.hidden && phase === "drive") pause(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) sound.wake(); if (document.hidden && phase === "drive") pause(); });
 document.querySelectorAll<HTMLElement>("[data-k]").forEach(b => { const k = b.dataset.k as keyof typeof held, set = (v: boolean) => (e: Event) => { e.preventDefault(); held[k] = v; b.classList.toggle("on", v); }; b.addEventListener("pointerdown", set(true)); for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(t, set(false)); b.addEventListener("contextmenu", e => e.preventDefault()); });
 canvas.addEventListener("pointerdown", e => { look.drag = e.pointerId; look.px = e.clientX; look.py = e.clientY; canvas.setPointerCapture(e.pointerId); });
 canvas.addEventListener("pointermove", e => { if (e.pointerId !== look.drag) return; look.tx = clamp(look.tx + (e.clientX - look.px) * 0.004, -2.1, 2.1); look.ty = clamp(look.ty + (e.clientY - look.py) * 0.003, -0.8, 0.5); look.px = e.clientX; look.py = e.clientY; });
@@ -126,7 +126,9 @@ $<HTMLInputElement>("files").onchange = e => { void sound.start(); const f = (e.
 addEventListener("hashchange", () => { readHash(); newRun(); go("menu"); });
 
 $("wipers").onclick = () => { setWipers(cfg.wipers + 1); keep(); };
-addEventListener("pointerdown", () => { if (sound.ctx && sound.ctx.state !== "running") void sound.ctx.resume(); }, { passive: true });
+// Lifting a finger, a click and a key are the moments when a phone lets a page restart its sound.
+// Not pointerup: it arrives before touchend, too early for iOS, and would waste the attempt.
+for (const t of ["touchend", "click", "keydown"]) addEventListener(t, () => sound.wake(true), { capture: true, passive: true });
 $<HTMLInputElement>("emblem").onchange = e => {
   // The player's own picture for the wheel boss: kept in this browser, never uploaded.
   const f = (e.target as HTMLInputElement).files?.[0]; if (!f) return; const img = new Image(), url = URL.createObjectURL(f);
@@ -231,6 +233,8 @@ function resize() {
   const a = Math.max(320, Math.round((w * k) / 2) * 2), b = Math.max(180, Math.round((h * k) / 2) * 2); if (canvas.width !== a || canvas.height !== b) renderer.setSize(a, b, false); pipe.size(a, b);
 }
 
+sound.onLost = () => toast("Телефон зупинив звук. Торкнися екрана ще раз, і він повернеться");
+
 // --- main loop ---
 let last = 0, debt = 0, slow = 0, quick = 0;
 function tick(now: number) {
@@ -242,7 +246,7 @@ function tick(now: number) {
   // Automatic resolution: back off when frames run long, recover slowly.
   if (cfg.quality === "auto" && raw < 0.2) { slow = raw > 1 / 42 ? slow + raw : Math.max(0, slow - raw * 0.5); quick = raw < 1 / 56 ? quick + raw : 0; if (slow > 1 && scale > 0.5) { scale = Math.max(0.5, scale - 0.1); slow = 0; quick = 0; } else if (quick > 14 && scale < 1) { scale = Math.min(1, scale + 0.1); quick = 0; } }
 }
-readHash(); newRun(); resize(); ambience(); setWipers(cfg.wipers); go("menu");
+sound.preload(); readHash(); newRun(); resize(); ambience(); setWipers(cfg.wipers); go("menu");
 canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); toast("Відеокарта перезапустилася. Онови сторінку"); });
 requestAnimationFrame(t => { last = t; tick(t); const l = $("load"); l.style.opacity = "0"; setTimeout(() => l.remove(), 700); });
 
