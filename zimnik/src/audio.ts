@@ -8,17 +8,19 @@ import map from "./engine-map.json";
 const WORKLET = /* js */ `
 class Six extends AudioWorkletProcessor {
   static get parameterDescriptors(){ return [{name:'rpm',defaultValue:850,automationRate:'k-rate'},{name:'load',defaultValue:0,automationRate:'k-rate'},{name:'on',defaultValue:0,automationRate:'k-rate'}]; }
-  constructor(o){ super(); const d=o.processorOptions; this.a=d.inside; this.b=d.tail; this.n=d.length; this.on=[]; this.off=[]; d.loops.forEach((l,i)=>(l[1]?this.on:this.off).push({rpm:l[0],cyc:l[2],at:i*d.length})); this.ph=0; this.r=850; this.l=0; this.g=0; this.w=0; this.s=1; }
+  constructor(o){ super(); const d=o.processorOptions; this.a=d.inside; this.b=d.tail; this.n=d.length; this.on=[]; this.off=[]; d.loops.forEach((l,i)=>(l[1]?this.on:this.off).push({rpm:l[0],cyc:l[2],at:i*d.length})); this.ph=0; this.r=850; this.l=0; this.g=0; this.w=0; this.s=1; this.e=.05; this.h=0; }
   // One loop at the current crank phase, four-point interpolation, wrapped at the seam.
   read(q){ const n=this.n, x=(this.ph/q.cyc%1)*n, i=Math.floor(x), t=x-i, m=q.at, i0=m+(i+n-1)%n, i1=m+i%n, i2=m+(i+1)%n, i3=m+(i+2)%n;
     const h=d=>{ const p=d[i0],y=d[i1],z=d[i2],u=d[i3]; return y+.5*t*(z-p+t*(2*p-5*y+4*z-u+t*(3*(y-z)+u-p))); }; this.x=h(this.a); this.y=h(this.b); }
-  process(_,out,par){ const A=out[0][0], B=out[1]&&out[1][0]; if(!A) return true; const kr=1-Math.exp(-1/(sampleRate*.018)), kl=1-Math.exp(-1/(sampleRate*.03));
+  process(_,out,par){ const A=out[0][0], B=out[1]&&out[1][0], C=out[2]&&out[2][0]; if(!A) return true; const kr=1-Math.exp(-1/(sampleRate*.018)), kl=1-Math.exp(-1/(sampleRate*.03));
     for(let i=0;i<A.length;i++){ this.r+=(par.rpm[0]-this.r)*kr; this.l+=(par.load[0]-this.l)*kl; this.g+=(par.on[0]-this.g)*kl;
       this.s=Math.imul(this.s,1664525)+1013904223|0; this.w+=(this.s/2147483648-this.w)*.0006; const r=Math.max(500,this.r*(1+this.w*.12)); this.ph+=r/120/sampleRate;
       const T=this.on; let k=0; while(k<T.length-2&&T[k+1].rpm<r) k++; const t=Math.min(1,Math.max(0,Math.log(r/T[k].rpm)/Math.log(T[k+1].rpm/T[k].rpm)));
       const p=Math.sqrt(this.l), c=Math.sqrt(1-this.l); let a=0,b=0; const add=(q,g)=>{ if(g<.003) return; this.read(q); a+=this.x*g; b+=this.y*g; };
       add(this.on[k],p*(1-t)); add(this.on[k+1],p*t); add(this.off[k],c*(1-t)); add(this.off[k+1],c*t);
-      const drive=1+2.2*this.l; A[i]=Math.tanh(a*drive*1.6)/(1.6*Math.sqrt(drive))*this.g; if(B) B[i]=Math.tanh(b*drive*1.4)/(1.4*Math.sqrt(drive))*this.g; }
+      const drive=1+2.2*this.l; A[i]=Math.tanh(a*drive*1.6)/(1.6*Math.sqrt(drive))*this.g; if(B) B[i]=Math.tanh(b*drive*1.4)/(1.4*Math.sqrt(drive))*this.g;
+      // For small speakers: the same note, levelled and folded into overtones that they can reproduce.
+      if(C){ const m=a+.8*b; this.e+=(m*m-this.e)*(m*m>this.e?.002:.0004); let u=m/Math.sqrt(this.e+1e-7); if(!(u>-9&&u<9)) u=0; const f=Math.tanh(u*1.9)+.55*Math.abs(u)-.45; this.h+=(f-this.h)*.0009; C[i]=(f-this.h)*(.46+.30*this.l+.24*Math.min(1,r/5500))*this.g; } }
     return true; } }
 registerProcessor('six',Six);
 // Last stage: a gentle peak limiter that also keeps one bad sample from silencing everything after it.
@@ -60,7 +62,7 @@ export class Sound {
 
   start(): Promise<void> {
     if (this.ctx) { void this.ctx.resume(); return this.opening!; }
-    const c = (this.ctx = new AudioContext({ latencyHint: "interactive" })); void c.resume(); return (this.opening = this.build(c));
+    const c = (this.ctx = new AudioContext({ latencyHint: 0.09 })); void c.resume(); return (this.opening = this.build(c));
   }
   /** Wires the whole mix into any context; tests render it offline. */
   async build(c: BaseAudioContext) {
@@ -80,26 +82,33 @@ export class Sound {
     // Engine: block and intake through the bulkhead, exhaust through the floor and the tailgate.
     const body = c.createConvolver(); body.normalize = false; body.buffer = bodyResponse(c);
     gain("engine").connect(body).connect(filter("inside", "lowpass", 1200, 0.6)).connect(filter("lining", "lowpass", 2600, 0.5)).connect(filter("bark", "peaking", 520, 0.8, 3)).connect(this.master);
+    gain("near").connect(filter("nearLow", "highpass", 330, 0.8)).connect(filter("nearHigh", "lowpass", 1150, 0.55)).connect(this.master);
     gain("exhaust").connect(filter("tail", "lowpass", 420, 0.8)).connect(filter("boom", "peaking", 105, 1.1, 4)).connect(this.master);
     const hp = filter("musicLow", "highpass", 70), sh = filter("musicHigh", "highshelf", 4500, 0.7, -7); hp.connect(sh).connect(gain("music")).connect(this.master);
     if (c instanceof AudioContext) { this.tape ??= c.createMediaElementSource(this.music); this.tape.disconnect(); this.tape.connect(hp); }
     if (ready) try {
       const l = await loadLoops();
-      this.six = new AudioWorkletNode(c, "six", { numberOfInputs: 0, numberOfOutputs: 2, outputChannelCount: [1, 1], processorOptions: { ...l, loops: map.loops } });
-      this.six.connect(this.g.engine, 0); this.six.connect(this.g.exhaust, 1); this.heard = performance.now() + 1500;
+      this.six = new AudioWorkletNode(c, "six", { numberOfInputs: 0, numberOfOutputs: 3, outputChannelCount: [1, 1, 1], processorOptions: { ...l, loops: map.loops } });
+      this.six.connect(this.g.engine, 0); this.six.connect(this.g.exhaust, 1); this.six.connect(this.g.near, 2); this.heard = performance.now() + 1500;
     } catch (e) { console.warn("Engine sound is unavailable", e); }
   }
   stream() { if (!this.ctx) return null; if (!this.record) { this.record = this.ctx.createMediaStreamDestination(); this.g.out.connect(this.record); } return this.record.stream; }
   setMuted(m: boolean) { this.muted = m; }
 
   update(car: Car, wiper: number, active: boolean) { if (!this.ctx || !this.master) return; this.apply(car, wiper, active, this.ctx.currentTime); this.watch(active); }
+  /** Played through a phone or laptop speaker, which has no low end. */
+  small = false;
+  private stats = { rebuilt: 0, woken: 0, stalls: 0 }; private clock = [0, 0];
+  /** One line for the settings panel, so a report from a real device says something. */
+  report() { const c = this.ctx, s = this.stats; return !c ? "ще не запущено" : `${c.state === "running" ? "працює" : "зупинено"} · ${Math.round(c.sampleRate / 1000)} кГц · пауз ${s.stalls} · пробуджень ${s.woken} · відновлень ${s.rebuilt}${this.six ? "" : " · без мотора"}`; }
   /** Phones sometimes lose the audio route or a filter; notice silence and rebuild the mix. */
   private watch(active: boolean) {
     const now = performance.now(); if (now - this.looked < 250) return; this.looked = now;
-    const c = this.ctx!, m = this.mix; if (c.state !== "running") { void c.resume(); this.heard = now; return; }
+    const c = this.ctx!, m = this.mix; if (c.state !== "running") { this.stats.woken++; void c.resume(); this.heard = now; this.clock = [0, 0]; return; }
+    const [w, a] = this.clock; if (w && now - w < 1500 && (now - w) / 1000 - (c.currentTime - a) > 0.12) this.stats.stalls++; this.clock = [now, c.currentTime];
     if (!active || this.muted || !this.probe || !this.six || m.master * m.engine < 0.02) { this.heard = now; return; }
     const d = new Float32Array(this.probe.fftSize); this.probe.getFloatTimeDomainData(d); if (d.some(x => Math.abs(x) > 1e-5)) { this.heard = now; return; }
-    if (now - this.heard > 900) { this.heard = now; this.six.disconnect(); for (const g of Object.values(this.g)) g.disconnect(); this.sources.forEach(s => s.stop()); this.sources = []; this.six = null; void this.build(c); }
+    if (now - this.heard > 900) { this.heard = now; this.stats.rebuilt++; this.six.disconnect(); for (const g of Object.values(this.g)) g.disconnect(); this.sources.forEach(s => s.stop()); this.sources = []; this.six = null; void this.build(c); }
   }
   apply(car: Car, wiper: number, active: boolean, t: number) {
     const set = (p: AudioParam, v: number, k = 0.04) => p.setTargetAtTime(v, t, k), m = this.mix, v = car.speed, gas = car.gas * (car.shift >= 0 ? 0.15 + 0.85 * Math.abs(car.shift * 2 - 1) : 1);
@@ -107,8 +116,9 @@ export class Sound {
     const revs = Math.min(1, Math.max(0, (car.rpm - 800) / 5200));
     if (this.six) { const p = this.six.parameters; set(p.get("rpm")!, car.rpm, 0.012); set(p.get("load")!, Math.min(1, gas), 0.02); set(p.get("on")!, 1, 0.08); }
     const lift = 1.9 - 0.9 * gas; set(this.g.engine.gain, 0.44 * lift * m.engine); set(this.g.exhaust.gain, 0.5 * lift * m.exhaust); set(this.f.inside.frequency, 650 + revs * 450 + gas * 700); set(this.f.tail.frequency, 300 + revs * 250 + gas * 350);
+    set(this.g.near.gain, (this.small ? 0.29 * (0.62 + 0.95 * revs) * (1.4 - 0.4 * gas) : 0.05) * m.engine, 0.1);
     // The hiss of air and snow grows with speed but levels off, and ducks under a working engine.
-    set(this.g.road.gain, 5 * (1 - 0.45 * gas), 0.12);
+    set(this.g.road.gain, (this.small ? 3 : 4.4) * (1 - 0.45 * gas), 0.12);
     const w = Math.min(1, v / 42) ** 1.6 * m.wind; set(this.g.windL.gain, 0.10 * w * (1 + 0.3 * Math.sin(t * 0.9))); set(this.g.windR.gain, 0.10 * w * (1 + 0.3 * Math.sin(t * 1.3))); set(this.f.windL.frequency, 260 + v * 9); set(this.f.windR.frequency, 240 + v * 8);
     const s = m.snow; set(this.g.roll.gain, Math.min(1, v / 26) * 0.13 * s); set(this.g.crunch.gain, Math.min(1, v / 8) * 0.014 * s * (1 + car.skid * 2)); set(this.g.scrub.gain, car.skid * 0.17 * s); set(this.f.scrub.frequency, 420 + v * 16); set(this.g.bank.gain, Math.min(1, car.bank * 1.4) * Math.min(1, v / 9) * 0.6 * s);
     this.wiping += (wiper - this.wiping) * 0.4; set(this.g.wiper.gain, this.wiping * 0.045 * m.wipers, 0.02); set(this.g.music.gain, 0.55 * m.music);
