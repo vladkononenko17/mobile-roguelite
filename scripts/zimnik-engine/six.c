@@ -37,9 +37,9 @@ int main(int c, char **v) {
   static Pipe prim[N], sec[2], mid, tail, run[N], snork;
   static const double PL[N] = {.41, .36, .33, .34, .37, .43};
   const double ce = 590, ci = 345, Ap = PI * .0205 * .0205, As = PI * .026 * .026, Am = PI * .031 * .031, Ar = PI * .0215 * .0215, rhoE = .42, rhoI = 1.18;
-  for (int i = 0; i < N; i++) { pipe(&prim[i], PL[i], ce, .985, .72); pipe(&run[i], .36 + .012 * (i % 3), ci, .988, .7); p[i] = PATM; T[i] = 350; m[i] = PATM * (vc + vd / 2) / R / 350; heat[i] = 0; eff[i] = 1; lit[i] = 0; start[i] = 0; }
-  pipe(&sec[0], .95, 540, .97, .55); pipe(&sec[1], 1.02, 540, .97, .55); pipe(&mid, 1.35, 480, .95, .42); pipe(&tail, .62, 420, .97, .5); pipe(&snork, .55, ci, .98, .6);
-  double plen = PATM * (.35 + .65 * load), Tp = 305, muff[3] = {0, 0, 0}, dc = 0, turb = 0, turb2 = 0, tprev = 0, iprev = 0, blk = 0, cyc = 0, pf[N] = {0}; const double Vp = .0065, warm = 24;
+  for (int i = 0; i < N; i++) { pipe(&prim[i], PL[i], ce, .985, .72); pipe(&run[i], .36 + .012 * (i % 3), ci, .95, .16); p[i] = PATM; T[i] = 350; m[i] = PATM * (vc + vd / 2) / R / 350; heat[i] = 0; eff[i] = 1; lit[i] = 0; start[i] = 0; }
+  pipe(&sec[0], .95, 540, .97, .55); pipe(&sec[1], 1.02, 540, .97, .55); pipe(&mid, 1.35, 480, .95, .42); pipe(&tail, .62, 420, .97, .5); pipe(&snork, .55, ci, .8, .12);   // a lined duct: it must not sing on its own
+  double plen = PATM * (.35 + .65 * load), Tp = 305, muff[3] = {0, 0, 0}, dc = 0, turb = 0, turb2 = 0, tprev = 0, iprev = 0, blk = 0, airs = 0, cyc = 0, pf[N] = {0}; const double Vp = .0065, warm = 24;
   double Ath = PI * .032 * .032 * (load < .02 ? .012 : .03 + .97 * pow(load, 1.6)), Z1 = rhoE * ce / Ap, Zr = rhoI * ci / Ar;
   while (cyc < warm + cycles + 2) {
     double w = rpm / 60 * dt; cyc += w / 2; double flowOut = 0, inFlow = 0, force = 0, tick = 0; double toCol[2] = {0, 0}, fo[N], bk[N], rf[N], rb[N];
@@ -75,9 +75,9 @@ int main(int c, char **v) {
     dc += (flow - dc) * .0009; double te = (flow - dc) * .55 + (flow - tprev) * 5.5 + hiss; tprev = flow;
     // Intake: runners into the plenum, throttle, snorkel mouth.
     double pp = plen - PATM, net = 0; for (int i = 0; i < N; i++) { double refl = pp - rb[i]; push(&run[i], rf[i], refl); net += (rb[i] - refl) / Zr * rhoI; }
-    double sb = right(&snork), air = orifice(Ath, PATM + 2 * sb, 300, fmax(1e4, plen), Tp); push(&snork, -.45 * left(&snork), sb - (rhoI * ci / (PI * .035 * .035)) * air / rhoI * .5);
+    double sb = right(&snork), air = airs += (orifice(Ath, PATM + sb, 300, fmax(1e4, plen), Tp) - airs) * .06; push(&snork, -.25 * left(&snork), sb - (rhoI * ci / (PI * .035 * .035)) * air / rhoI * .5);
     plen += (air + net) * R * Tp * G / Vp * dt; plen += (PATM * (load < .02 ? .3 : .35 + .62 * load) - plen) * .0006; plen = fmin(1.5 * PATM, fmax(1.5e4, plen));
-    double mouth = snork.f[snork.w] + tap(snork.b, snork.w, snork.len), wall = 0; for (int i = 0; i < N; i++) wall += rb[i] * (i < 3 ? 1.45 : .55); double it = mouth * .8 + (pp * .12) + wall * .05 + turb * air * 16000 * (.3 + load); double ip = it - iprev * .995; iprev = it;
+    double mouth = snork.f[snork.w] + tap(snork.b, snork.w, snork.len), wall = 0; for (int i = 0; i < N; i++) wall += rb[i] * (i < 3 ? 1.45 : .55); double it = mouth * .8 + (pp * .12) + wall * .05 + turb * air * 4500 * (.3 + load); double ip = it - iprev * .995; iprev = it;
     blk = force + tick * 9000 * fmin(1, rpm / 2500);
     if (cyc >= warm) { float o[4] = {(float)te, (float)(it * .3 + ip * 2.2), (float)blk, (float)(cyc - warm)}; fwrite(o, 4, 4, out); }
   }

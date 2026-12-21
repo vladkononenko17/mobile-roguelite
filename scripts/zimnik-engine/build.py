@@ -3,6 +3,7 @@ Every loop holds a whole number of engine cycles and starts at the same crank an
 player can blend neighbours sample by sample without beating. Needs gcc, ffmpeg, numpy, scipy."""
 import json, os, subprocess, sys, tempfile
 import numpy as np
+from scipy.ndimage import median_filter
 from scipy.signal import butter, sosfiltfilt
 here = os.path.dirname(os.path.abspath(__file__)); root = os.path.join(here, '..', '..')
 RATE, LEN, SR = 22050, 24576, 88200
@@ -18,6 +19,14 @@ def loop(rpm, load, seed):
     y = np.stack([np.interp(t, d[:, 3], x[:, k]) for k in range(3)], 1); n = int(per); w = np.linspace(0, 1, n)[:, None]
     y[:n] = y[:n] * np.sqrt(w) * .0 + y[:n] * w + y[LEN:LEN + n] * (1 - w)                              # close the loop over one cycle
     return y[:LEN], cycles
+def dewhistle(v, cycles):
+    """No whistles in a well-lined cabin: above 700 Hz nothing may stand out as a lone note. A loop is
+    periodic, so shaping its spectrum keeps the seam intact."""
+    X = np.fft.rfft(v); m = 20 * np.log10(np.abs(X) + 1e-9); j = np.arange(len(X)); f = j * RATE / LEN
+    floor = median_filter(m, 181); order = np.minimum(j % cycles, -j % cycles) <= 1                        # bins on half orders belong to the engine
+    allow = np.where(order, np.interp(f, [700, 1000, 1600], [18, 12, 6]), np.interp(f, [700, 900], [10, 5]))
+    cap = np.minimum(floor + allow, m[f < 700].max() - 16 - 14 * np.log2(np.maximum(f, 700) / 700))
+    return np.fft.irfft(X * 10 ** ((np.where(f > 700, np.minimum(m, cap), m) - m) / 20), LEN)
 # The block radiates broadly rising noise; soften it before mixing with the intake.
 soft = butter(1, 1300, fs=RATE, output='sos'); body = butter(1, 5200, fs=RATE, output='sos')
 def rms(v): return np.sqrt((v ** 2).mean())
@@ -28,7 +37,7 @@ for i, rpm in enumerate(RPM):
         l = load if load else (.10 if rpm < 1300 else 0.0); y, cycles = loop(rpm, l, i * 2 + int(load) + 3)
         tail, air, block = (y[:, k] / rms(y[:, k]) for k in range(3))
         block = sosfiltfilt(soft, np.concatenate([block] * 3))[LEN:2 * LEN]; block /= rms(block); air = sosfiltfilt(body, np.concatenate([air] * 3))[LEN:2 * LEN]; air /= rms(air)
-        inside = (.95 * air + .55 * block) if load else (.35 * air + .7 * block); inside /= rms(inside)
+        inside = (.95 * air + .55 * block) if load else (.35 * air + .7 * block); inside = dewhistle(inside, cycles); inside /= rms(inside); tail = dewhistle(tail, cycles); tail /= rms(tail)
         level = db(-21 + 8.5 * f) if load else db(-26 + 5 * f)
         for ch in (inside, tail): ch *= level / max(1, np.abs(ch).max() * level / .97)
         pcm.append(np.stack([inside, tail], 1)); meta.append([rpm, int(load), cycles])

@@ -36,7 +36,7 @@ function loadLoops(): Promise<Loops> {
 /** What the body does to the sound on its way to the driver: a handful of panel and cabin resonances. */
 function bodyResponse(c: BaseAudioContext): AudioBuffer {
   const n = Math.round(c.sampleRate * 0.11), b = c.createBuffer(2, n, c.sampleRate);
-  const modes = [[74, 34, 0.75], [121, 26, 0.6], [178, 20, 0.5], [246, 17, 0.55], [333, 13, 0.5], [452, 10, 0.46], [610, 6, 0.3], [835, 6, 0.36], [1140, 4.6, 0.3], [1390, 4, 0.27], [1690, 3.4, 0.24], [2350, 2.4, 0.17], [3300, 1.8, 0.11]];
+  const modes = [[74, 34, 0.75], [121, 26, 0.6], [178, 20, 0.5], [246, 17, 0.55], [333, 13, 0.5], [452, 10, 0.46], [610, 6, 0.3], [835, 5, 0.26], [1140, 3.4, 0.17], [1500, 2.4, 0.11], [2100, 1.8, 0.07]];
   for (let ch = 0; ch < 2; ch++) {
     const d = b.getChannelData(ch); let e = 0;
     modes.forEach(([f, ms, g], i) => { const w = (2 * Math.PI * f * (ch ? 1.017 : 1)) / c.sampleRate, k = 1000 / (ms * c.sampleRate), ph = i * 2.4 + ch * 0.7; for (let j = 0; j < n; j++) d[j] += g * Math.exp(-j * k) * Math.sin(w * j + ph) * (f / 900 + 0.35) * 0.05; });
@@ -68,7 +68,7 @@ export class Sound {
     loop("windL", "bandpass", 420, 0.6, -0.7); loop("windR", "bandpass", 380, 0.6, 0.7); loop("roll", "lowpass", 150, 0.7); loop("crunch", "bandpass", 1500, 0.8); loop("scrub", "bandpass", 620, 1.2); loop("bank", "bandpass", 950, 0.5); loop("wiper", "bandpass", 1150, 2.5, -0.15);
     // Engine: block and intake through the bulkhead, exhaust through the floor and the tailgate.
     const body = c.createConvolver(); body.normalize = false; body.buffer = bodyResponse(c);
-    gain("engine").connect(body).connect(filter("inside", "lowpass", 1800, 0.6)).connect(filter("bark", "peaking", 520, 0.8, 3)).connect(this.master);
+    gain("engine").connect(body).connect(filter("inside", "lowpass", 1200, 0.6)).connect(filter("lining", "lowpass", 2600, 0.5)).connect(filter("bark", "peaking", 520, 0.8, 3)).connect(this.master);
     gain("exhaust").connect(filter("tail", "lowpass", 420, 0.8)).connect(filter("boom", "peaking", 105, 1.1, 4)).connect(this.master);
     const hp = filter("musicLow", "highpass", 70), sh = filter("musicHigh", "highshelf", 4500, 0.7, -7); hp.connect(sh).connect(gain("music")).connect(this.master);
     if (c instanceof AudioContext) c.createMediaElementSource(this.music).connect(hp);
@@ -87,7 +87,7 @@ export class Sound {
     set(this.master.gain, this.muted || !active ? 0 : m.master * 1.25, 0.08);
     const revs = Math.min(1, Math.max(0, (car.rpm - 800) / 5200));
     if (this.six) { const p = this.six.parameters; set(p.get("rpm")!, car.crashed ? 500 : car.rpm, 0.012); set(p.get("load")!, Math.min(1, gas), 0.02); set(p.get("on")!, car.crashed ? 0 : 1, 0.08); }
-    const lift = 1.9 - 0.9 * gas; set(this.g.engine.gain, 0.44 * lift * m.engine); set(this.g.exhaust.gain, 0.5 * lift * m.exhaust); set(this.f.inside.frequency, 900 + revs * 1500 + gas * 2600); set(this.f.tail.frequency, 300 + revs * 250 + gas * 350);
+    const lift = 1.9 - 0.9 * gas; set(this.g.engine.gain, 0.44 * lift * m.engine); set(this.g.exhaust.gain, 0.5 * lift * m.exhaust); set(this.f.inside.frequency, 650 + revs * 450 + gas * 700); set(this.f.tail.frequency, 300 + revs * 250 + gas * 350);
     // The hiss of air and snow grows with speed but levels off, and ducks under a working engine.
     set(this.g.road.gain, 5 * (1 - 0.45 * gas), 0.12);
     const w = Math.min(1, v / 42) ** 1.6 * m.wind; set(this.g.windL.gain, 0.10 * w * (1 + 0.3 * Math.sin(t * 0.9))); set(this.g.windR.gain, 0.10 * w * (1 + 0.3 * Math.sin(t * 1.3))); set(this.f.windL.frequency, 260 + v * 9); set(this.f.windR.frequency, 240 + v * 8);
