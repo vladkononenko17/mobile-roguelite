@@ -228,4 +228,4 @@ readHash(); newRun(); resize(); go("menu");
 canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); toast("Видеокарта перезапустилась. Обнови страницу"); });
 requestAnimationFrame(t => { last = t; tick(t); const l = $("load"); l.style.opacity = "0"; setTimeout(() => l.remove(), 700); });
 
-if (import.meta.env.DEV) Object.assign(window, { zimnik: { get car() { return car; }, get track() { return track; }, input, advance, draw, go, held, cfg, look, cabin, world, renderer, setTime(t: number) { time = t; }, reset: newRun, stop() { (window as unknown as { requestAnimationFrame: unknown }).requestAnimationFrame = () => 0; } } });
+if (import.meta.env.DEV) Object.assign(window, { zimnik: { get car() { return car; }, get track() { return track; }, input, advance, draw, go, held, cfg, look, cabin, world, renderer, sound, Sound, setTime(t: number) { time = t; }, reset: newRun, stop() { (window as unknown as { requestAnimationFrame: unknown }).requestAnimationFrame = () => 0; } } });

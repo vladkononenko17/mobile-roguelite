@@ -1,60 +1,101 @@
-// All sound is synthesised: a straight six on an AudioWorklet, wind, tyres on snow, wipers, knocks.
+// Engine loops come from an offline model of a straight six (scripts/zimnik-engine) and are blended
+// in step with the crankshaft; wind, tyres, wipers and knocks are shaped noise that stays behind it.
 // The player's own music can be added and is played as if from the car's speakers.
 import type { Car, CarEvent } from "./physics.ts";
 import type { Mix } from "./save.ts";
+import map from "./engine-map.json";
 
 const WORKLET = /* js */ `
 class Six extends AudioWorkletProcessor {
-  static get parameterDescriptors(){ return [{name:'rpm',defaultValue:850},{name:'load',defaultValue:0},{name:'on',defaultValue:0}]; }
-  constructor(){ super(); this.ph=0; this.cyl=0; this.gain=[1,.93,1.05,.96,1.03,.9]; this.p=[]; this.n=1; this.r=[[62,.985],[118,.982],[205,.975],[410,.95],[820,.9]].map(([f,q])=>({c:2*q*Math.cos(6.2832*f/sampleRate),q:q*q,a:0,b:0})); this.lp=0; this.lp2=0; this.w=0; this.o=0; }
-  noise(){ this.n=(Math.imul(this.n,1664525)+1013904223)|0; return this.n/2147483648; }
-  process(_,out,par){ const A=out[0][0], B=out[1][0]; if(!A) return true; const N=A.length;
-    for(let i=0;i<N;i++){ const rpm=par.rpm.length>1?par.rpm[i]:par.rpm[0], load=par.load.length>1?par.load[i]:par.load[0], on=par.on.length>1?par.on[i]:par.on[0];
-      this.w+=(this.noise()-this.w)*.0007; const f=rpm/60*3*(1+this.w*(.35-.25*load)); this.ph+=f/sampleRate;
-      if(this.ph>=1){ this.ph-=1; this.cyl=(this.cyl+1)%6; const j=this.gain[this.cyl]*(1+this.noise()*(.14-.08*load)); this.p.push({t:0,g:j,d:.0028+.0022*(1-load),k:Math.min(.012,.45/f)}); if(this.p.length>7) this.p.shift(); }
-      let e=0,h=0; for(const p of this.p){ const t=p.t/sampleRate; e+=p.g*Math.exp(-t/p.d)*Math.sin(3.1416*Math.min(1,t/p.k)); h+=p.g*Math.exp(-t/.0011)*this.noise(); p.t++; }
-      const x=e*(.35+.65*load)+h*(.05+.16*load); let y=x*.5; const g=[.05,.055,.045,.028,.014]; for(let k=0;k<5;k++){ const r=this.r[k]; const v=x+r.c*r.a-r.q*r.b; r.b=r.a; r.a=v; y+=v*g[k]; }
-      const cut=.05+.22*load+rpm/7000*.12; this.lp+=(y-this.lp)*cut; this.lp2+=(this.lp-this.lp2)*Math.min(1,cut*1.7);
-      const a=6.2832*(this.o+=rpm/60/sampleRate); if(this.o>1000) this.o-=1000; const mech=Math.sin(a*6)*.10+Math.sin(a*9+.4)*.05+Math.sin(a*12+1)*.035*load+Math.sin(a*1.5)*.05;
-      A[i]=Math.tanh((this.lp2*.8+mech*(.2+.5*load))*1.3)*on; if(B) B[i]=Math.tanh(y*1.1)*on*(.3+.7*load); }
+  static get parameterDescriptors(){ return [{name:'rpm',defaultValue:850,automationRate:'k-rate'},{name:'load',defaultValue:0,automationRate:'k-rate'},{name:'on',defaultValue:0,automationRate:'k-rate'}]; }
+  constructor(o){ super(); const d=o.processorOptions; this.a=d.inside; this.b=d.tail; this.n=d.length; this.on=[]; this.off=[]; d.loops.forEach((l,i)=>(l[1]?this.on:this.off).push({rpm:l[0],cyc:l[2],at:i*d.length})); this.ph=0; this.r=850; this.l=0; this.g=0; this.w=0; this.s=1; }
+  // One loop at the current crank phase, four-point interpolation, wrapped at the seam.
+  read(q){ const n=this.n, x=(this.ph/q.cyc%1)*n, i=Math.floor(x), t=x-i, m=q.at, i0=m+(i+n-1)%n, i1=m+i%n, i2=m+(i+1)%n, i3=m+(i+2)%n;
+    const h=d=>{ const p=d[i0],y=d[i1],z=d[i2],u=d[i3]; return y+.5*t*(z-p+t*(2*p-5*y+4*z-u+t*(3*(y-z)+u-p))); }; this.x=h(this.a); this.y=h(this.b); }
+  process(_,out,par){ const A=out[0][0], B=out[1]&&out[1][0]; if(!A) return true; const kr=1-Math.exp(-1/(sampleRate*.018)), kl=1-Math.exp(-1/(sampleRate*.03));
+    for(let i=0;i<A.length;i++){ this.r+=(par.rpm[0]-this.r)*kr; this.l+=(par.load[0]-this.l)*kl; this.g+=(par.on[0]-this.g)*kl;
+      this.s=Math.imul(this.s,1664525)+1013904223|0; this.w+=(this.s/2147483648-this.w)*.0006; const r=Math.max(500,this.r*(1+this.w*.12)); this.ph+=r/120/sampleRate;
+      const T=this.on; let k=0; while(k<T.length-2&&T[k+1].rpm<r) k++; const t=Math.min(1,Math.max(0,Math.log(r/T[k].rpm)/Math.log(T[k+1].rpm/T[k].rpm)));
+      const p=Math.sqrt(this.l), c=Math.sqrt(1-this.l); let a=0,b=0; const add=(q,g)=>{ if(g<.003) return; this.read(q); a+=this.x*g; b+=this.y*g; };
+      add(this.on[k],p*(1-t)); add(this.on[k+1],p*t); add(this.off[k],c*(1-t)); add(this.off[k+1],c*t);
+      const drive=1+2.2*this.l; A[i]=Math.tanh(a*drive*1.6)/(1.6*Math.sqrt(drive))*this.g; if(B) B[i]=Math.tanh(b*drive*1.4)/(1.4*Math.sqrt(drive))*this.g; }
     return true; } }
 registerProcessor('six',Six);`;
 
+interface Loops { inside: Float32Array; tail: Float32Array; length: number }
+let loops: Promise<Loops> | null = null;
+/** Decoded at the file's own rate where the browser allows it; the player only needs fractions of a loop. */
+function loadLoops(): Promise<Loops> {
+  return (loops ??= (async () => {
+    const data = await (await fetch(`${import.meta.env.BASE_URL}zimnik/engine.flac`)).arrayBuffer(), want = map.length * map.loops.length;
+    let c: OfflineAudioContext; try { c = new OfflineAudioContext(2, 1, 22050); } catch { c = new OfflineAudioContext(2, 1, 44100); }
+    const b = await c.decodeAudioData(data), k = Math.max(1, Math.round(b.length / want));
+    return { inside: b.getChannelData(0), tail: b.getChannelData(1), length: map.length * k };
+  })().catch(e => { loops = null; throw e; }));
+}
+/** What the body does to the sound on its way to the driver: a handful of panel and cabin resonances. */
+function bodyResponse(c: BaseAudioContext): AudioBuffer {
+  const n = Math.round(c.sampleRate * 0.11), b = c.createBuffer(2, n, c.sampleRate);
+  const modes = [[74, 34, 0.75], [121, 26, 0.6], [178, 20, 0.5], [246, 17, 0.55], [333, 13, 0.5], [452, 10, 0.46], [610, 6, 0.3], [835, 6, 0.36], [1140, 4.6, 0.3], [1390, 4, 0.27], [1690, 3.4, 0.24], [2350, 2.4, 0.17], [3300, 1.8, 0.11]];
+  for (let ch = 0; ch < 2; ch++) {
+    const d = b.getChannelData(ch); let e = 0;
+    modes.forEach(([f, ms, g], i) => { const w = (2 * Math.PI * f * (ch ? 1.017 : 1)) / c.sampleRate, k = 1000 / (ms * c.sampleRate), ph = i * 2.4 + ch * 0.7; for (let j = 0; j < n; j++) d[j] += g * Math.exp(-j * k) * Math.sin(w * j + ph) * (f / 900 + 0.35) * 0.05; });
+    d[0] += 0.85; for (let j = 0; j < n; j++) e += d[j] * d[j]; const s = 1 / Math.sqrt(e); for (let j = 0; j < n; j++) d[j] *= s;
+  }
+  return b;
+}
+
 export class Sound {
   ctx: AudioContext | null = null; readonly music = new Audio(); tracks: { name: string; url: string }[] = []; index = -1;
-  private six: AudioWorkletNode | null = null; private g: Record<string, GainNode> = {}; private f: Record<string, BiquadFilterNode> = {};
-  private master!: GainNode; private record: MediaStreamAudioDestinationNode | null = null; private noise!: AudioBuffer; private wiping = 0; private muted = false; private mix: Mix;
+  private g: Record<string, GainNode> = {}; private f: Record<string, BiquadFilterNode> = {}; private six: AudioWorkletNode | null = null;
+  private master!: GainNode; private record: MediaStreamAudioDestinationNode | null = null; private noise!: AudioBuffer; private wiping = 0; private muted = false; private mix: Mix; private opening: Promise<void> | null = null;
   constructor(mix: Mix) { this.mix = mix; this.music.addEventListener("ended", () => this.play(this.index + 1)); }
 
-  async start() {
-    if (this.ctx) { void this.ctx.resume(); return; }
-    const c = (this.ctx = new AudioContext({ latencyHint: "interactive" })); void c.resume();
-    this.master = c.createGain(); this.master.gain.value = 0; const comp = c.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 5; comp.attack.value = 0.004; this.master.connect(comp).connect(c.destination); this.g.out = c.createGain(); comp.connect(this.g.out);
+  start(): Promise<void> {
+    if (this.ctx) { void this.ctx.resume(); return this.opening!; }
+    const c = (this.ctx = new AudioContext({ latencyHint: "interactive" })); void c.resume(); return (this.opening = this.build(c));
+  }
+  /** Wires the whole mix into any context; tests render it offline. */
+  async build(c: BaseAudioContext) {
+    const gain = (key: string, v = 0) => { const g = c.createGain(); g.gain.value = v; return (this.g[key] = g); };
+    const filter = (key: string, type: BiquadFilterType, freq: number, q = 0.7, db = 0) => { const f = c.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q; f.gain.value = db; return (this.f[key] = f); };
+    this.master = gain("master"); const limit = c.createDynamicsCompressor(); limit.threshold.value = -7; limit.knee.value = 6; limit.ratio.value = 12; limit.attack.value = 0.003; limit.release.value = 0.12;
+    this.master.connect(limit).connect(gain("out", 1)).connect(c.destination);
+    // Everything that is not the engine goes through one bus, which gives way when the driver is on the power.
+    const road = gain("road", 1); road.connect(this.master);
     this.noise = c.createBuffer(1, c.sampleRate * 3, c.sampleRate); const d = this.noise.getChannelData(0); let b = 0; for (let i = 0; i < d.length; i++) { const w = Math.random() * 2 - 1; b = b * 0.985 + w * 0.015; d[i] = w * 0.45 + b * 3.2; }
-    const loop = (key: string, type: BiquadFilterType, freq: number, q: number, pan = 0) => { const s = c.createBufferSource(); s.buffer = this.noise; s.loop = true; s.playbackRate.value = 0.9 + Math.random() * 0.2; const f = c.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q; const g = c.createGain(); g.gain.value = 0; const p = c.createStereoPanner(); p.pan.value = pan; s.connect(f).connect(g).connect(p).connect(this.master); s.start(0, Math.random() * 2); this.f[key] = f; this.g[key] = g; };
-    loop("windL", "bandpass", 420, 0.6, -0.7); loop("windR", "bandpass", 380, 0.6, 0.7); loop("roll", "lowpass", 180, 0.7); loop("crunch", "bandpass", 1500, 0.8); loop("scrub", "bandpass", 620, 1.2); loop("bank", "bandpass", 950, 0.5); loop("wiper", "bandpass", 1150, 2.5, -0.15);
-    this.g.engine = c.createGain(); this.g.exhaust = c.createGain(); const cabin = c.createBiquadFilter(); cabin.type = "lowpass"; cabin.frequency.value = 900; this.f.cabin = cabin; const tail = c.createBiquadFilter(); tail.type = "lowpass"; tail.frequency.value = 260;
-    this.g.engine.connect(cabin).connect(this.master); this.g.exhaust.connect(tail).connect(this.master);
-    const el = c.createMediaElementSource(this.music), hp = c.createBiquadFilter(), sh = c.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 70; sh.type = "highshelf"; sh.frequency.value = 4500; sh.gain.value = -7; this.g.music = c.createGain(); el.connect(hp).connect(sh).connect(this.g.music).connect(this.master);
+    const loop = (key: string, type: BiquadFilterType, freq: number, q: number, pan = 0) => { const s = c.createBufferSource(); s.buffer = this.noise; s.loop = true; s.playbackRate.value = 0.9 + Math.random() * 0.2; const p = c.createStereoPanner(); p.pan.value = pan; s.connect(filter(key, type, freq, q)).connect(gain(key)).connect(p).connect(road); s.start(0, Math.random() * 2); };
+    loop("windL", "bandpass", 420, 0.6, -0.7); loop("windR", "bandpass", 380, 0.6, 0.7); loop("roll", "lowpass", 150, 0.7); loop("crunch", "bandpass", 1500, 0.8); loop("scrub", "bandpass", 620, 1.2); loop("bank", "bandpass", 950, 0.5); loop("wiper", "bandpass", 1150, 2.5, -0.15);
+    // Engine: block and intake through the bulkhead, exhaust through the floor and the tailgate.
+    const body = c.createConvolver(); body.normalize = false; body.buffer = bodyResponse(c);
+    gain("engine").connect(body).connect(filter("inside", "lowpass", 1800, 0.6)).connect(filter("bark", "peaking", 520, 0.8, 3)).connect(this.master);
+    gain("exhaust").connect(filter("tail", "lowpass", 420, 0.8)).connect(filter("boom", "peaking", 105, 1.1, 4)).connect(this.master);
+    const hp = filter("musicLow", "highpass", 70), sh = filter("musicHigh", "highshelf", 4500, 0.7, -7); hp.connect(sh).connect(gain("music")).connect(this.master);
+    if (c instanceof AudioContext) c.createMediaElementSource(this.music).connect(hp);
     try {
-      const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" })); await c.audioWorklet.addModule(url); URL.revokeObjectURL(url);
-      this.six = new AudioWorkletNode(c, "six", { numberOfInputs: 0, numberOfOutputs: 2, outputChannelCount: [1, 1] }); this.six.connect(this.g.engine, 0); this.six.connect(this.g.exhaust, 1);
-    } catch { /* Without worklets the engine stays silent; the rest still plays. */ }
+      const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" })), [l] = await Promise.all([loadLoops(), c.audioWorklet.addModule(url)]); URL.revokeObjectURL(url);
+      this.six = new AudioWorkletNode(c, "six", { numberOfInputs: 0, numberOfOutputs: 2, outputChannelCount: [1, 1], processorOptions: { ...l, loops: map.loops } });
+      this.six.connect(this.g.engine, 0); this.six.connect(this.g.exhaust, 1);
+    } catch (e) { console.warn("Engine sound is unavailable", e); }
   }
   stream() { if (!this.ctx) return null; if (!this.record) { this.record = this.ctx.createMediaStreamDestination(); this.g.out.connect(this.record); } return this.record.stream; }
   setMuted(m: boolean) { this.muted = m; }
 
-  update(car: Car, wiper: number, active: boolean) {
-    const c = this.ctx; if (!c) return; const t = c.currentTime, set = (p: AudioParam, v: number, k = 0.04) => p.setTargetAtTime(v, t, k), m = this.mix, v = car.speed;
-    set(this.master.gain, this.muted || !active ? 0 : m.master, 0.08);
-    if (this.six) { set(this.six.parameters.get("rpm")!, car.crashed ? 300 : car.rpm, 0.025); set(this.six.parameters.get("load")!, Math.max(0.05, car.gas * (car.shift >= 0 ? 0.35 : 1)), 0.05); set(this.six.parameters.get("on")!, car.crashed ? 0 : 1, 0.1); }
-    set(this.g.engine.gain, 0.8 * m.engine); set(this.g.exhaust.gain, 0.95 * m.exhaust); set(this.f.cabin.frequency, 520 + car.rpm * 0.22 + car.gas * 700);
-    const w = (v / 40) ** 2 * m.wind; set(this.g.windL.gain, 0.5 * w * (1 + 0.3 * Math.sin(t * 0.9))); set(this.g.windR.gain, 0.5 * w * (1 + 0.3 * Math.sin(t * 1.3))); set(this.f.windL.frequency, 260 + v * 16); set(this.f.windR.frequency, 240 + v * 15);
-    const s = m.snow; set(this.g.roll.gain, Math.min(1, v / 26) * 0.62 * s); set(this.g.crunch.gain, Math.min(1, v / 8) * 0.045 * s * (1 + car.skid * 2)); set(this.g.scrub.gain, car.skid * 0.34 * s); set(this.f.scrub.frequency, 420 + v * 16); set(this.g.bank.gain, Math.min(1, car.bank * 1.4) * Math.min(1, v / 9) * 0.8 * s);
-    this.wiping += (wiper - this.wiping) * 0.4; set(this.g.wiper.gain, this.wiping * 0.05 * m.wipers, 0.02); set(this.g.music.gain, 0.55 * m.music);
+  update(car: Car, wiper: number, active: boolean) { if (this.ctx) this.apply(car, wiper, active, this.ctx.currentTime); }
+  apply(car: Car, wiper: number, active: boolean, t: number) {
+    const set = (p: AudioParam, v: number, k = 0.04) => p.setTargetAtTime(v, t, k), m = this.mix, v = car.speed, gas = car.gas * (car.shift >= 0 ? 0.15 + 0.85 * Math.abs(car.shift * 2 - 1) : 1);
+    set(this.master.gain, this.muted || !active ? 0 : m.master * 1.25, 0.08);
+    const revs = Math.min(1, Math.max(0, (car.rpm - 800) / 5200));
+    if (this.six) { const p = this.six.parameters; set(p.get("rpm")!, car.crashed ? 500 : car.rpm, 0.012); set(p.get("load")!, Math.min(1, gas), 0.02); set(p.get("on")!, car.crashed ? 0 : 1, 0.08); }
+    const lift = 1.9 - 0.9 * gas; set(this.g.engine.gain, 0.44 * lift * m.engine); set(this.g.exhaust.gain, 0.5 * lift * m.exhaust); set(this.f.inside.frequency, 900 + revs * 1500 + gas * 2600); set(this.f.tail.frequency, 300 + revs * 250 + gas * 350);
+    // The hiss of air and snow grows with speed but levels off, and ducks under a working engine.
+    set(this.g.road.gain, 5 * (1 - 0.45 * gas), 0.12);
+    const w = Math.min(1, v / 42) ** 1.6 * m.wind; set(this.g.windL.gain, 0.10 * w * (1 + 0.3 * Math.sin(t * 0.9))); set(this.g.windR.gain, 0.10 * w * (1 + 0.3 * Math.sin(t * 1.3))); set(this.f.windL.frequency, 260 + v * 9); set(this.f.windR.frequency, 240 + v * 8);
+    const s = m.snow; set(this.g.roll.gain, Math.min(1, v / 26) * 0.13 * s); set(this.g.crunch.gain, Math.min(1, v / 8) * 0.014 * s * (1 + car.skid * 2)); set(this.g.scrub.gain, car.skid * 0.17 * s); set(this.f.scrub.frequency, 420 + v * 16); set(this.g.bank.gain, Math.min(1, car.bank * 1.4) * Math.min(1, v / 9) * 0.6 * s);
+    this.wiping += (wiper - this.wiping) * 0.4; set(this.g.wiper.gain, this.wiping * 0.045 * m.wipers, 0.02); set(this.g.music.gain, 0.55 * m.music);
   }
   event(e: CarEvent) {
-    const c = this.ctx; if (!c || this.muted) return; const t = c.currentTime, k = this.mix.impacts;
+    const c = this.ctx; if (!c || this.muted || !this.master) return; const t = c.currentTime, k = this.mix.impacts;
     const thump = (f0: number, f1: number, len: number, g: number) => { const o = c.createOscillator(), a = c.createGain(), p = c.createStereoPanner(); p.pan.value = e.side * 0.6; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + len); a.gain.setValueAtTime(g * k, t); a.gain.exponentialRampToValueAtTime(0.0001, t + len); o.connect(a).connect(p).connect(this.master); o.start(t); o.stop(t + len); };
     const burst = (freq: number, q: number, len: number, g: number) => { const n = c.createBufferSource(), f = c.createBiquadFilter(), a = c.createGain(), p = c.createStereoPanner(); p.pan.value = e.side * 0.6; n.buffer = this.noise; f.type = "bandpass"; f.frequency.value = freq; f.Q.value = q; a.gain.setValueAtTime(g * k, t); a.gain.exponentialRampToValueAtTime(0.0001, t + len); n.connect(f).connect(a).connect(p).connect(this.master); n.start(t, Math.random() * 2, len + 0.05); };
     if (e.kind === "bank") { thump(85, 42, 0.18, 0.5 * e.force); burst(700, 0.5, 0.32, 0.6 * e.force); }
