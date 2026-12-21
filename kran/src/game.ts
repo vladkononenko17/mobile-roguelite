@@ -177,7 +177,10 @@ export class ClawGame {
     const r = rng(seed);
     const mat = plushMaterial(bump);
     const cache = new Map<string, ToySpec>();
-    const weights: [ToyKind, number][] = [["bear", 5], ["bunny", 3], ["duck", 4], ["smiley", 4], ["frog", 3], ["cat", 3], ["pig", 2], ["dino", 3], ["avocado", 2]];
+    const weights: [ToyKind, number][] = [
+      ["bear", 4], ["bunny", 3], ["duck", 3], ["smiley", 3], ["frog", 2], ["cat", 3], ["pig", 2], ["dino", 3], ["avocado", 2],
+      ["penguin", 3], ["unicorn", 3], ["octopus", 3], ["panda", 2], ["chick", 3], ["heart", 2], ["shark", 2],
+    ];
     const total = weights.reduce((s, w) => s + w[1], 0);
     const pick = (): ToyKind => {
       let v = r() * total;

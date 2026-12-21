@@ -81,7 +81,7 @@ export function buildUnderpass(): Underpass {
     sp.position.set(x, H - 0.08, 1.35);
     g.add(sp);
     let light: THREE.PointLight | null = null;
-    if (Math.abs(x) < 7) {
+    if (Math.abs(x) < 4.5) {
       light = new THREE.PointLight(0xe6efff, bad ? 1.5 : 2.4, 6.5, 1.6);
       light.position.set(x, H - 0.25, 1.4);
       g.add(light);

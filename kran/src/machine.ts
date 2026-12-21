@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { CAB, CHUTE, GANTRY, IN } from "./dims.ts";
-import { canvas, tex } from "./textures.ts";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { canvas, glowTex, tex } from "./textures.ts";
 
 /**
  * A single-player claw cabinet like the ones in Kyiv underpasses and malls (our own brand):
@@ -60,6 +61,9 @@ export interface MachineRig {
   interiorLight: THREE.SpotLight | null;
   /** Shelf slots for display toys (world positions relative to the machine). */
   shelfSlots: THREE.Vector3[];
+  /** Chaser bulbs around the top sign. */
+  bulbs: THREE.MeshStandardMaterial[];
+  floorGlow: THREE.Mesh;
 }
 
 const chrome = new THREE.MeshStandardMaterial({ color: 0xd7dade, metalness: 1, roughness: 0.22 });
@@ -408,7 +412,14 @@ export function buildMachine(t: Theme, playable: boolean): MachineRig {
 
   // ---- lower cabinet
   const front = new THREE.MeshStandardMaterial({ map: frontPanelTex(t), metalness: 0.3, roughness: 0.45, alphaTest: 0.5 });
-  const lower = box(W, F, D, [bodyMat, bodyMat, deckMat, deckMat, front, bodyMat], 0, F / 2, 0);
+  const sideMat = new THREE.MeshStandardMaterial({ map: sidePanelTex(t), metalness: 0.3, roughness: 0.45 });
+  const lower = box(W, F, D, [sideMat, sideMat, deckMat, deckMat, front, bodyMat], 0, F / 2, 0);
+  // chrome corner trims soften the box like the extruded aluminium edges on real cabinets
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const e = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, F, 10), chrome);
+    e.position.set(sx * W / 2, F / 2, sz * hz);
+    group.add(e);
+  }
   lower.receiveShadow = true;
   group.add(lower);
   // side stripes of neon along the lower edges, like the green under-glow on the screenshot
@@ -466,7 +477,8 @@ export function buildMachine(t: Theme, playable: boolean): MachineRig {
   group.add(bill);
 
   // ---- control deck
-  const deck = box(0.62, 0.07, 0.17, deckMat, 0, F - 0.02, hz + 0.075);
+  const deck = new THREE.Mesh(new RoundedBoxGeometry(0.64, 0.075, 0.18, 4, 0.02), deckMat);
+  deck.position.set(0, F - 0.02, hz + 0.075);
   deck.castShadow = true;
   group.add(deck);
   const deckTop = box(0.6, 0.006, 0.15, new THREE.MeshStandardMaterial({ map: deckTopTex(t), roughness: 0.6 }), 0, F + 0.017, hz + 0.075);
@@ -583,9 +595,7 @@ export function buildMachine(t: Theme, playable: boolean): MachineRig {
   s3.rotation.x = -Math.PI / 2;
   s3.position.set((CHUTE.x0 + CHUTE.x1) / 2, CHUTE.bottom, (CHUTE.z0 + IN.z1) / 2);
   group.add(s1, s2, s3);
-  const prizeLight = new THREE.PointLight(0xffffff, 0.25, 0.35, 2);
-  prizeLight.position.set(flapX, 0.5, 0.33);
-  group.add(prizeLight);
+
 
   // display shelves at the back, behind clear acrylic
   const shelfSlots: THREE.Vector3[] = [];
@@ -621,9 +631,54 @@ export function buildMachine(t: Theme, playable: boolean): MachineRig {
   badge.position.set(-0.28, CAB.glassTop + 0.2, hz - 0.11);
   group.add(badge);
 
+  // LED strips along the inside top edges
+  const ledMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 3 });
+  for (const sx of [-1, 1]) {
+    const l = box(0.01, 0.01, D - 0.1, ledMat, sx * (IN.x1 - 0.01), CAB.glassTop - 0.02, 0);
+    group.add(l);
+  }
+  const ledF = box(W - 0.08, 0.01, 0.01, ledMat, 0, CAB.glassTop - 0.02, IN.z1 - 0.01);
+  group.add(ledF);
+
+  // glass glare: a faint diagonal streak so the front reads as glass
+  const glare = new THREE.Mesh(new THREE.PlaneGeometry(W - 0.04, CAB.glassTop - F), new THREE.MeshBasicMaterial({ map: glareTex(), transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+  glare.position.set(0, F + (CAB.glassTop - F) / 2, IN.z1 + 0.014);
+  glare.renderOrder = 11;
+  group.add(glare);
+
+  // chaser bulbs around the top sign
+  const bulbs: THREE.MeshStandardMaterial[] = [];
+  const bulbGeo = new THREE.SphereGeometry(0.009, 8, 6);
+  const bw = 0.7, bh = 0.2, by = CAB.glassTop + 0.18, bz = hz - 0.12;
+  const per: [number, number][] = [];
+  for (let i = 0; i <= 12; i++) per.push([-bw / 2 + (i / 12) * bw, bh / 2]);
+  for (let i = 1; i <= 3; i++) per.push([bw / 2, bh / 2 - (i / 4) * bh]);
+  for (let i = 0; i <= 12; i++) per.push([bw / 2 - (i / 12) * bw, -bh / 2]);
+  for (let i = 1; i <= 3; i++) per.push([-bw / 2, -bh / 2 + (i / 4) * bh]);
+  for (const [px, py] of per) {
+    const m = new THREE.MeshStandardMaterial({ color: 0xfff1c0, emissive: 0xffd77a, emissiveIntensity: 2 });
+    const b = new THREE.Mesh(bulbGeo, m);
+    b.position.set(0.08 + px, by + py, bz + 0.03);
+    group.add(b);
+    bulbs.push(m);
+  }
+
+  // coloured light from the neon spills onto the floor in front
+  const floorGlow = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.1), new THREE.MeshBasicMaterial({ map: glowTex(), color: t.neon, transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending }));
+  floorGlow.rotation.x = -Math.PI / 2;
+  floorGlow.position.set(0, 0.003, hz + 0.35);
+  group.add(floorGlow);
+  const spill = new THREE.PointLight(t.neon, 1.4, 2.2, 1.8);
+  spill.position.set(0, 0.35, hz + 0.25);
+  group.add(spill);
+
   let interiorLight: THREE.SpotLight | null = null;
   if (playable) {
-    interiorLight = new THREE.SpotLight(0xffffff, 6, 2.0, 0.95, 0.6, 1.2);
+    // a soft front fill so the toys' faces are lit, not only their tops
+    const fill = new THREE.PointLight(0xfff4e8, 1.6, 1.4, 1.5);
+    fill.position.set(0, CAB.glassTop - 0.08, IN.z1 - 0.05);
+    group.add(fill);
+    interiorLight = new THREE.SpotLight(0xffffff, 4.5, 2.0, 0.95, 0.6, 1.2);
     interiorLight.position.set(0, CAB.glassTop - 0.03, 0.12);
     interiorLight.target.position.set(0, F, 0.02);
     interiorLight.castShadow = true;
@@ -633,10 +688,6 @@ export function buildMachine(t: Theme, playable: boolean): MachineRig {
     interiorLight.shadow.bias = -0.0015;
     interiorLight.shadow.normalBias = 0.01;
     group.add(interiorLight, interiorLight.target);
-  } else {
-    const p = new THREE.PointLight(0xffffff, 1.2, 1.4, 2);
-    p.position.set(0, CAB.glassTop - 0.1, 0.1);
-    group.add(p);
   }
 
   // ---- gantry: two rails along z, a beam across, a trolley and the cable
@@ -670,8 +721,73 @@ export function buildMachine(t: Theme, playable: boolean): MachineRig {
   return {
     group, claw, cable, trolley, beam, stick, button, coinSlot,
     display: { ctx: dx, tex: dTex, canvas: dc },
-    neonMats, interiorLight, shelfSlots,
+    neonMats, interiorLight, shelfSlots, bulbs, floorGlow,
   };
+}
+
+function sidePanelTex(t: Theme): THREE.CanvasTexture {
+  const [c, x] = canvas(512, 512);
+  x.fillStyle = hex(t.body);
+  x.fillRect(0, 0, 512, 512);
+  const g = x.createLinearGradient(0, 0, 512, 512);
+  g.addColorStop(0, "rgba(255,255,255,0.15)");
+  g.addColorStop(1, "rgba(0,0,0,0.12)");
+  x.fillStyle = g;
+  x.fillRect(0, 0, 512, 512);
+  // a printed wave of the neon colour with stars, like the vinyl wraps on real cabinets
+  x.fillStyle = hex(t.neon);
+  x.globalAlpha = 0.85;
+  x.beginPath();
+  x.moveTo(0, 360);
+  x.bezierCurveTo(140, 300, 300, 430, 512, 340);
+  x.lineTo(512, 512);
+  x.lineTo(0, 512);
+  x.fill();
+  x.globalAlpha = 1;
+  for (let i = 0; i < 9; i++) star(x, 40 + ((i * 137) % 440), 60 + ((i * 89) % 240), 10 + (i % 3) * 8, "rgba(255,255,255,0.55)");
+  x.save();
+  x.translate(256, 190);
+  x.rotate(-0.08);
+  x.fillStyle = "#ffffff";
+  x.strokeStyle = hex(t.deck);
+  x.lineWidth = 10;
+  x.font = "900 86px Arial";
+  x.textAlign = "center";
+  x.strokeText(t.name, 0, 0);
+  x.fillText(t.name, 0, 0);
+  x.restore();
+  return tex(c);
+}
+
+function glareTex(): THREE.CanvasTexture {
+  const [c, x] = canvas(256, 256);
+  x.clearRect(0, 0, 256, 256);
+  for (const [o, w, a] of [[40, 50, 0.5], [120, 16, 0.35], [180, 8, 0.25]] as const) {
+    const g = x.createLinearGradient(o, 0, o + w, 0);
+    g.addColorStop(0, "rgba(255,255,255,0)");
+    g.addColorStop(0.5, `rgba(255,255,255,${a})`);
+    g.addColorStop(1, "rgba(255,255,255,0)");
+    x.save();
+    x.translate(128, 128);
+    x.rotate(-0.5);
+    x.translate(-128, -128);
+    x.fillStyle = g;
+    x.fillRect(o, -80, w, 420);
+    x.restore();
+  }
+  return tex(c);
+}
+
+/** Animate the chaser bulbs: a running light, then everything blinks. */
+export function animateBulbs(bulbs: THREE.MeshStandardMaterial[], t: number, excited: boolean): void {
+  const n = bulbs.length;
+  const run = Math.floor(t * (excited ? 22 : 9));
+  for (let i = 0; i < n; i++) {
+    let on: number;
+    if (excited) on = (run + i) % 3 === 0 ? 1 : 0.15;
+    else on = ((run - i) % n + n) % n < 4 ? 1 : 0.25;
+    bulbs[i].emissiveIntensity = 0.3 + on * 2.6;
+  }
 }
 
 function signLabel(text: string, t: Theme): THREE.CanvasTexture {

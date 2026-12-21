@@ -1,10 +1,14 @@
 import "./kran.css";
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { Sound } from "./audio.ts";
 import { CAB, COIN, PRICE } from "./dims.ts";
 import { ClawGame, shelfToys, staticPile, type Input, type Toy } from "./game.ts";
-import { THEME_MAIN, THEME_NEIGHBOUR, buildMachine, drawDisplay } from "./machine.ts";
+import { THEME_MAIN, THEME_NEIGHBOUR, animateBulbs, buildMachine, drawDisplay } from "./machine.ts";
 import { plushBump } from "./textures.ts";
 import { buildUnderpass } from "./underpass.ts";
 
@@ -47,10 +51,15 @@ function makeRenderer(): THREE.WebGLRenderer {
   }
 }
 const renderer = makeRenderer();
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+// sharp on phones: native pixel ratio up to 3, lowered automatically if the frame rate drops
+const DPR_STEPS = [3, 2.5, 2, 1.5, 1.25];
+let dprIdx = DPR_STEPS.findIndex((d) => d <= Math.min(window.devicePixelRatio || 1, 3));
+if (dprIdx < 0) dprIdx = DPR_STEPS.length - 1;
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, DPR_STEPS[dprIdx]));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
+// neutral tone mapping keeps the plush colours bright instead of washing them out
+renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 view.appendChild(renderer.domElement);
@@ -65,6 +74,18 @@ if (!noGL) {
 scene.environmentIntensity = 0.28;
 
 const camera = new THREE.PerspectiveCamera(55, 1, 0.03, 40);
+
+// post: MSAA render target, a soft bloom on the neon and lamps, then tone mapping
+let composer: EffectComposer | null = null;
+let bloom: UnrealBloomPass | null = null;
+if (!noGL) {
+  const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+  composer = new EffectComposer(renderer, rt);
+  composer.addPass(new RenderPass(scene, camera));
+  bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.5, 0.35, 1.0);
+  composer.addPass(bloom);
+  composer.addPass(new OutputPass());
+}
 const underpass = buildUnderpass();
 scene.add(underpass.group);
 
@@ -86,14 +107,42 @@ shelfToys(neighbour.group, neighbour.shelfSlots, bump, 29);
 staticPile(neighbour.group, bump, 41, 30);
 
 const game = new ClawGame(rig, bump, (Math.random() * 1e6) | 0);
+
+// dust drifting in the lamp light of the underpass
+const dust = (() => {
+  const n = 220;
+  const pos = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    pos[i * 3] = (Math.random() - 0.5) * 4;
+    pos[i * 3 + 1] = 0.3 + Math.random() * 2.4;
+    pos[i * 3 + 2] = 0.5 + Math.random() * 2.5;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  const m = new THREE.PointsMaterial({ color: 0xfff3dc, size: 0.006, transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending });
+  const p = new THREE.Points(g, m);
+  scene.add(p);
+  return p;
+})();
+function updateDust(dt: number, t: number): void {
+  const a = dust.geometry.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < a.count; i++) {
+    let y = a.getY(i) + dt * (0.01 + 0.012 * Math.sin(i + t * 0.3));
+    if (y > 2.8) y = 0.3;
+    a.setY(i, y);
+    a.setX(i, a.getX(i) + Math.sin(t * 0.2 + i) * dt * 0.01);
+  }
+  a.needsUpdate = true;
+}
 const sound = new Sound();
 
 // ---------------------------------------------------------------- camera
 interface ViewDef { pos: THREE.Vector3; look: THREE.Vector3 }
 const VIEWS: Record<string, ViewDef> = {
-  front: { pos: new THREE.Vector3(0, 1.5, 1.12), look: new THREE.Vector3(0, 1.12, 0) },
-  left: { pos: new THREE.Vector3(-0.92, 1.42, 0.5), look: new THREE.Vector3(0.02, 1.08, 0.02) },
-  right: { pos: new THREE.Vector3(0.92, 1.42, 0.5), look: new THREE.Vector3(-0.02, 1.08, 0.02) },
+  // standing in front: the whole glass box and the claw stay below the top bar
+  front: { pos: new THREE.Vector3(0, 1.47, 1.3), look: new THREE.Vector3(0, 1.36, 0) },
+  left: { pos: new THREE.Vector3(-1.0, 1.5, 0.55), look: new THREE.Vector3(0.02, 1.26, 0.02) },
+  right: { pos: new THREE.Vector3(1.0, 1.5, 0.55), look: new THREE.Vector3(-0.02, 1.26, 0.02) },
 };
 let viewName = "front";
 const camPos = VIEWS.front.pos.clone();
@@ -111,11 +160,14 @@ function setView(name: string): void {
 function resize(): void {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h, false);
+  composer?.setPixelRatio(renderer.getPixelRatio());
+  composer?.setSize(w, h);
+  bloom?.resolution.set(w / 2, h / 2);
   camera.aspect = w / h;
-  // keep the glass box in frame: about 50° across, never wider than 78° up and down
-  const hfov = 52;
+  // keep the glass box in frame: about 54° across, up to 84° up and down on a tall phone
+  const hfov = 54;
   const vfov = (2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(hfov / 2)) / camera.aspect) * 180) / Math.PI;
-  camera.fov = THREE.MathUtils.clamp(vfov, 46, 78);
+  camera.fov = THREE.MathUtils.clamp(vfov, 44, 84);
   camera.updateProjectionMatrix();
 }
 window.addEventListener("resize", resize);
@@ -445,6 +497,25 @@ goBtn.addEventListener("click", () => {
   toast("Кинь дві монети по 10 ₴", 3);
 });
 
+// ---------------------------------------------------------------- adaptive quality
+let perfT = 0, perfN = 0, perfSum = 0;
+function adaptQuality(dt: number): void {
+  if (noGL || $("#start").offsetParent !== null) return;
+  perfT += dt;
+  perfN++;
+  perfSum += dt;
+  if (perfT < 2.5) return;
+  const avg = perfSum / perfN;
+  perfT = perfN = perfSum = 0;
+  if (avg > 1 / 45 && dprIdx < DPR_STEPS.length - 1) {
+    dprIdx++;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, DPR_STEPS[dprIdx]));
+    resize();
+  } else if (avg > 1 / 40 && bloom && bloom.enabled) {
+    bloom.enabled = false;
+  }
+}
+
 // ---------------------------------------------------------------- loop
 let last = performance.now();
 let hudT = 0;
@@ -471,6 +542,9 @@ function frame(now: number): void {
   const pulse = 1.9 + Math.sin(now / 380) * 0.35 + (game.phase === "idle" ? 0 : 0.4);
   for (const m of rig.neonMats) m.emissiveIntensity = pulse;
   for (const m of neighbour.neonMats) m.emissiveIntensity = 1.9 + Math.sin(now / 520 + 1) * 0.5;
+  animateBulbs(rig.bulbs, now / 1000, pendingPrize !== null || prizeDelay > 0);
+  animateBulbs(neighbour.bulbs, now / 1000 + 3.3, false);
+  updateDust(dt, now / 1000);
 
   if (game.phase === "ready") {
     const s = Math.ceil(game.timer);
@@ -494,7 +568,9 @@ function frame(now: number): void {
     hudT = 0.1;
     refreshHud();
   }
-  renderer.render(scene, camera);
+  if (composer) composer.render(dt);
+  else renderer.render(scene, camera);
+  adaptQuality(dt);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

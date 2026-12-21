@@ -7,7 +7,9 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
  * Each toy is one merged mesh with vertex colours (one draw call) and a few spheres for physics.
  */
 
-export type ToyKind = "bear" | "bunny" | "duck" | "smiley" | "frog" | "cat" | "pig" | "dino" | "avocado";
+export type ToyKind =
+  | "bear" | "bunny" | "duck" | "smiley" | "frog" | "cat" | "pig" | "dino" | "avocado"
+  | "penguin" | "unicorn" | "octopus" | "panda" | "chick" | "heart" | "shark";
 
 export interface ToySpec {
   kind: ToyKind;
@@ -28,6 +30,13 @@ export const TOY_NAMES: Record<ToyKind, string> = {
   pig: "Порося",
   dino: "Динозаврик",
   avocado: "Авокадо",
+  penguin: "Пінгвін",
+  unicorn: "Єдиноріг",
+  octopus: "Восьминіжка",
+  panda: "Панда",
+  chick: "Курчатко",
+  heart: "Сердечко",
+  shark: "Акулка",
 };
 
 const BLACK = 0x15110f;
@@ -63,7 +72,7 @@ class Builder {
     return this;
   }
 
-  sphere(color: number, pos: [number, number, number], r: number, scale: [number, number, number] = [1, 1, 1], rot?: [number, number, number], seg = 14): this {
+  sphere(color: number, pos: [number, number, number], r: number, scale: [number, number, number] = [1, 1, 1], rot?: [number, number, number], seg = 16): this {
     return this.add(sphereGeo(seg), color, pos, [r * scale[0], r * scale[1], r * scale[2]], rot);
   }
 
@@ -87,7 +96,12 @@ class Builder {
   }
 
   build(kind: ToyKind, density = 1): ToySpec {
-    const geo = mergeGeometries(this.parts, false)!;
+    // spheres are indexed, extrusions are not: merge them all as plain triangle lists
+    const mixed = this.parts.some((p) => !p.index);
+    const parts = mixed ? this.parts.map((p) => (p.index ? p.toNonIndexed() : p)) : this.parts;
+    for (const p of parts) for (const k of Object.keys(p.attributes)) if (!["position", "normal", "uv", "color"].includes(k)) p.deleteAttribute(k);
+    const geo = mergeGeometries(parts, false)!;
+    if (mixed) for (const p of parts) p.dispose();
     for (const p of this.parts) p.dispose();
     geo.computeBoundingSphere();
     // plush is light: about 60–150 g
@@ -273,13 +287,141 @@ function avocado(s: number): ToySpec {
   return b.build("avocado", 0.85);
 }
 
-const BEAR_FUR = [0x8a5a36, 0xc8955c, 0xf2b6c8, 0x8fc2ea, 0xf3eadb, 0xb69ae0];
-const BUNNY_FUR = [0xf6f2ec, 0xf9c9d6, 0xd9d0f2, 0xbfe6d2];
-const DUCK = [0xffd83a, 0xffe46b, 0xf8f6ef];
-const SMILEY = [0xffd21f, 0xff8fc3, 0x7fd6ff, 0xa6ef6a, 0xffa54a];
-const FROG = [0x6dc24a, 0x8bd86a, 0x4fb3a0];
-const CAT = [[0xf2a45a, 0xfff1df], [0x8b8f98, 0xf1f1f1], [0x2d2a2c, 0xf6f0e6], [0xf6f0e6, 0xf6c0cc]] as const;
-const DINO = [0x6fcf5a, 0x58b4e8, 0xb38be0, 0xff9b5f];
+function penguin(s: number, scarf: number): ToySpec {
+  const b = new Builder(s);
+  const body = 0x1f2a4a;
+  b.sphere(body, [0, -0.012, 0], 0.05, [1, 1.18, 0.95], undefined, 20);
+  b.sphere(WHITE, [0, -0.018, 0.022], 0.04, [0.88, 1.08, 0.62], undefined, 18);
+  b.sphere(WHITE, [0, 0.036, 0.026], 0.026, [1.2, 0.9, 0.6]);
+  b.add(new THREE.ConeGeometry(1, 2, 10), 0xffa21a, [0, 0.03, 0.058], [0.009, 0.009, 0.009], [Math.PI / 2, 0, 0]);
+  b.add(new THREE.TorusGeometry(1, 0.35, 8, 20), scarf, [0, 0.012, 0], [0.042, 0.042, 0.03], [Math.PI / 2, 0, 0]);
+  b.sphere(scarf, [0.024, -0.012, 0.035], 0.01, [0.8, 2, 0.5], [0, 0, 0.3], 8);
+  for (const sx of [-1, 1]) {
+    b.sphere(body, [sx * 0.05, -0.012, 0], 0.016, [0.45, 1.5, 0.9], [0, 0, sx * 0.35]);
+    b.sphere(0xffa21a, [sx * 0.02, -0.068, 0.022], 0.013, [1.1, 0.45, 1.5], undefined, 8);
+    b.sphere(0xff8fa8, [sx * 0.026, 0.026, 0.042], 0.007, [1.2, 0.8, 0.4], undefined, 8);
+  }
+  b.eyes([0, 0.045, 0.043], 0.016, 0.0062);
+  b.body([0, -0.018, 0], 0.048).body([0, 0.035, 0.005], 0.036);
+  return b.build("penguin");
+}
+
+function unicorn(s: number, fur: number): ToySpec {
+  const b = new Builder(s);
+  const mane = [0xff4f8b, 0xffb21a, 0x5fe06a, 0x3fa9ff, 0xa45cff];
+  b.sphere(fur, [0, -0.025, 0], 0.044, [1, 1.05, 0.92], undefined, 18);
+  b.sphere(fur, [0, 0.042, 0.006], 0.04, [1, 0.95, 1.05], undefined, 18);
+  b.sphere(0xffd6e6, [0, 0.03, 0.038], 0.02, [1.25, 0.85, 0.8]);
+  b.add(new THREE.ConeGeometry(1, 3.4, 12), 0xffcf3a, [0, 0.092, 0.012], [0.009, 0.009, 0.009], [0.25, 0, 0]);
+  for (let i = 0; i < 5; i++) b.sphere(mane[i], [0, 0.075 - i * 0.017, -0.026 - i * 0.004], 0.012, [1, 1, 1], undefined, 10);
+  for (const sx of [-1, 1]) {
+    b.add(new THREE.ConeGeometry(1, 1.6, 8), fur, [sx * 0.026, 0.078, 0.0], [0.011, 0.012, 0.008], [0, 0, -sx * 0.3]);
+    b.sphere(fur, [sx * 0.024, -0.066, 0.028], 0.017, [0.9, 0.75, 1.3]);
+    b.sphere(0xff8fb8, [sx * 0.025, -0.066, 0.05], 0.011, [1, 1, 0.4], undefined, 8);
+    b.sphere(fur, [sx * 0.042, -0.008, 0.015], 0.013, [0.85, 1.35, 0.85], [0, 0, sx * 0.4]);
+    b.sphere(0xff8fb8, [sx * 0.027, 0.028, 0.035], 0.007, [1.2, 0.8, 0.4], undefined, 8);
+  }
+  b.sphere(mane[3], [0, -0.04, -0.045], 0.013, [1, 2.2, 1], [0.6, 0, 0], 10);
+  b.eyes([0, 0.052, 0.036], 0.016, 0.0064);
+  b.body([0, -0.026, 0], 0.044).body([0, 0.042, 0.006], 0.04);
+  return b.build("unicorn");
+}
+
+function octopus(s: number, col: number): ToySpec {
+  const b = new Builder(s);
+  const light = shade(col, 1.3);
+  b.sphere(col, [0, 0.015, 0], 0.048, [1, 1.05, 1], undefined, 22);
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const x = Math.sin(a), z = Math.cos(a);
+    b.sphere(col, [x * 0.038, -0.03, z * 0.038], 0.014, [1, 1, 1], undefined, 10);
+    b.sphere(col, [x * 0.055, -0.042, z * 0.055], 0.011, [1, 0.8, 1], undefined, 10);
+    b.sphere(light, [x * 0.066, -0.044, z * 0.066], 0.008, [1, 0.7, 1], undefined, 8);
+  }
+  b.eyes([0, 0.025, 0.043], 0.018, 0.0085);
+  b.smile([0, 0.006, 0.046], 0.008);
+  b.sphere(0xff9fb5, [-0.03, 0.01, 0.038], 0.008, [1.2, 0.8, 0.4], undefined, 8);
+  b.sphere(0xff9fb5, [0.03, 0.01, 0.038], 0.008, [1.2, 0.8, 0.4], undefined, 8);
+  b.body([0, 0.012, 0], 0.048).body([0, -0.03, 0], 0.045);
+  return b.build("octopus", 0.9);
+}
+
+function panda(s: number): ToySpec {
+  const b = new Builder(s);
+  const blk = 0x1c1a1c;
+  b.sphere(WHITE, [0, -0.022, 0], 0.047, [1, 1.05, 0.9], undefined, 18);
+  b.sphere(WHITE, [0, 0.046, 0.004], 0.042, [1.05, 0.95, 1], undefined, 18);
+  for (const sx of [-1, 1]) {
+    b.sphere(blk, [sx * 0.031, 0.082, -0.002], 0.015, [1, 1, 0.65]);
+    b.sphere(blk, [sx * 0.017, 0.05, 0.034], 0.012, [0.9, 1.25, 0.5], [0, 0, sx * -0.5], 10);
+    b.sphere(WHITE, [sx * 0.016, 0.052, 0.04], 0.004, [1, 1, 0.5], undefined, 6);
+    b.sphere(blk, [sx * 0.045, -0.005, 0.012], 0.017, [0.85, 1.4, 0.85], [0, 0, sx * 0.5]);
+    b.sphere(blk, [sx * 0.024, -0.062, 0.026], 0.02, [0.95, 0.8, 1.25]);
+    b.sphere(0xff9fb5, [sx * 0.03, 0.033, 0.034], 0.007, [1.2, 0.8, 0.4], undefined, 8);
+  }
+  b.sphere(blk, [0, 0.036, 0.044], 0.007, [1.3, 0.9, 0.8], undefined, 8);
+  b.smile([0, 0.028, 0.044], 0.005);
+  b.add(new THREE.TorusGeometry(1, 0.3, 6, 16), 0x4fcf5a, [0, -0.0, 0.0], [0.042, 0.042, 0.03], [Math.PI / 2, 0, 0]);
+  b.body([0, -0.022, 0], 0.046).body([0, 0.046, 0.004], 0.041);
+  return b.build("panda");
+}
+
+function chick(s: number): ToySpec {
+  const b = new Builder(s * 0.85);
+  const y = 0xffd400;
+  b.sphere(y, [0, 0, 0], 0.05, [1, 0.95, 1], undefined, 22);
+  b.add(new THREE.ConeGeometry(1, 1.6, 10), 0xff8a00, [0, 0.0, 0.052], [0.011, 0.011, 0.011], [Math.PI / 2, 0, 0]);
+  for (const sx of [-1, 1]) {
+    b.sphere(shade(y, 0.92), [sx * 0.05, -0.005, 0], 0.016, [0.4, 0.9, 1.2], [0, 0, sx * 0.3]);
+    b.sphere(0xff8a00, [sx * 0.018, -0.05, 0.022], 0.012, [1, 0.4, 1.4], undefined, 8);
+    b.sphere(0xff7f9a, [sx * 0.03, -0.004, 0.04], 0.008, [1.2, 0.8, 0.4], undefined, 8);
+  }
+  for (let i = -1; i <= 1; i++) b.sphere(y, [i * 0.007, 0.054, 0], 0.008, [0.6, 1.6, 0.6], [0, 0, i * 0.5], 8);
+  b.eyes([0, 0.016, 0.044], 0.018, 0.0065);
+  b.body([0, 0, 0], 0.05);
+  return b.build("chick", 0.85);
+}
+
+function heart(s: number, col: number): ToySpec {
+  const b = new Builder(s);
+  const sh = new THREE.Shape();
+  sh.moveTo(0, -0.045);
+  sh.bezierCurveTo(-0.06, -0.005, -0.055, 0.045, -0.026, 0.045);
+  sh.bezierCurveTo(-0.01, 0.045, 0, 0.034, 0, 0.026);
+  sh.bezierCurveTo(0, 0.034, 0.01, 0.045, 0.026, 0.045);
+  sh.bezierCurveTo(0.055, 0.045, 0.06, -0.005, 0, -0.045);
+  const g = new THREE.ExtrudeGeometry(sh, { depth: 0.02, bevelEnabled: true, bevelThickness: 0.018, bevelSize: 0.012, bevelSegments: 6, curveSegments: 18 });
+  g.translate(0, 0, -0.01);
+  b.add(g, col, [0, 0, 0]);
+  g.dispose();
+  b.eyes([0, 0.012, 0.03], 0.016, 0.0062);
+  b.smile([0, -0.004, 0.03], 0.007);
+  b.sphere(0xffb3c8, [-0.028, 0.0, 0.027], 0.008, [1.2, 0.8, 0.4], undefined, 8);
+  b.sphere(0xffb3c8, [0.028, 0.0, 0.027], 0.008, [1.2, 0.8, 0.4], undefined, 8);
+  b.body([-0.022, 0.014, 0], 0.03).body([0.022, 0.014, 0], 0.03).body([0, -0.016, 0], 0.03);
+  return b.build("heart", 0.8);
+}
+
+function shark(s: number, col: number): ToySpec {
+  const b = new Builder(s);
+  b.sphere(col, [0, 0, 0], 0.045, [0.95, 0.9, 1.55], undefined, 20);
+  b.sphere(WHITE, [0, -0.016, 0.012], 0.036, [0.8, 0.6, 1.4], undefined, 16);
+  b.add(new THREE.ConeGeometry(1, 1.6, 10), col, [0, 0.05, -0.008], [0.016, 0.022, 0.007], [-0.35, 0, 0]);
+  b.add(new THREE.ConeGeometry(1, 1.4, 10), col, [0, 0.012, -0.08], [0.008, 0.018, 0.016], [-1.2, 0, 0]);
+  for (const sx of [-1, 1]) b.sphere(col, [sx * 0.042, -0.018, 0.01], 0.015, [0.4, 0.6, 1.4], [0, 0, sx * 0.6]);
+  b.eyes([0, 0.016, 0.058], 0.022, 0.006);
+  b.add(new THREE.TorusGeometry(1, 0.16, 5, 12, Math.PI), 0xb83a4a, [0, -0.004, 0.064], [0.012, 0.012, 0.012], [Math.PI, 0, 0]);
+  b.body([0, 0, 0.025], 0.042).body([0, 0, -0.03], 0.038);
+  return b.build("shark");
+}
+
+const BEAR_FUR = [0xa8582a, 0xf0a030, 0xff6fae, 0x3fa9ff, 0x9a5cff, 0xff4d4d, 0xf3e6d3];
+const BUNNY_FUR = [0xffffff, 0xff8fc0, 0xb39bff, 0x6fe0bd, 0xffd94a];
+const DUCK = [0xffd200, 0xffe53b];
+const SMILEY = [0xffd21f, 0xff3f9a, 0x22b4ff, 0x6fe03a, 0xff7f1a, 0xa45cff];
+const FROG = [0x34cc34, 0x00c4a7, 0x9be33a];
+const CAT = [[0xff9a2e, 0xfff1df], [0x8b909c, 0xffffff], [0x2a2729, 0xffffff], [0xffffff, 0xff9fbd]] as const;
+const DINO = [0x36d14a, 0x2196ff, 0x9a52ff, 0xff7a1f, 0xff4f9a];
 
 /** Every toy is built once per (kind, look); the pile reuses geometries. */
 export function makeToy(kind: ToyKind, variant: number, scale: number): ToySpec {
@@ -303,23 +445,33 @@ export function makeToy(kind: ToyKind, variant: number, scale: number): ToySpec 
     case "pig": return pig(scale);
     case "dino": return dino(scale, DINO[v % DINO.length]);
     case "avocado": return avocado(scale);
+    case "penguin": return penguin(scale, [0xff3b3b, 0x2f8bff, 0xffc21a][v % 3]);
+    case "unicorn": return unicorn(scale, [0xffffff, 0xffd6ec, 0xe4dcff][v % 3]);
+    case "octopus": return octopus(scale, [0xff5fa8, 0x9b6bff, 0xff8a3d, 0x2fc6ff][v % 4]);
+    case "panda": return panda(scale);
+    case "chick": return chick(scale);
+    case "heart": return heart(scale, [0xff2d55, 0xff6fb0, 0xc84dff][v % 3]);
+    case "shark": return shark(scale, [0x5a8fd6, 0x7a8796, 0xff8fbf][v % 3]);
   }
 }
 
-export const ALL_KINDS: ToyKind[] = ["bear", "bunny", "duck", "smiley", "frog", "cat", "pig", "dino", "avocado"];
+export const ALL_KINDS: ToyKind[] = [
+  "bear", "bunny", "duck", "smiley", "frog", "cat", "pig", "dino", "avocado",
+  "penguin", "unicorn", "octopus", "panda", "chick", "heart", "shark",
+];
 
 let plushMat: THREE.MeshPhysicalMaterial | null = null;
 export function plushMaterial(bump: THREE.Texture): THREE.MeshPhysicalMaterial {
   if (!plushMat) {
     plushMat = new THREE.MeshPhysicalMaterial({
       vertexColors: true,
-      roughness: 0.92,
+      roughness: 0.82,
       metalness: 0,
-      sheen: 1,
-      sheenRoughness: 0.55,
-      sheenColor: new THREE.Color(0xffffff),
+      sheen: 0.7,
+      sheenRoughness: 0.65,
+      sheenColor: new THREE.Color(0x8a8a8a),
       bumpMap: bump,
-      bumpScale: 0.6,
+      bumpScale: 0.45,
     });
   }
   return plushMat;
