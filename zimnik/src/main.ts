@@ -1,0 +1,231 @@
+import "@fontsource/inter/400.css"; import "@fontsource/inter/500.css"; import "@fontsource/inter/600.css";
+import "@fontsource/barlow-condensed/500.css"; import "@fontsource/barlow-condensed/600.css"; import "@fontsource/oswald/500.css";
+import "./zimnik.css";
+import * as THREE from "three";
+import { Track, SPRINT_LENGTH, clamp, lerp, step01, type Mode } from "./track.ts";
+import { Car, STEP, surfaceOf, type Input } from "./physics.ts";
+import { World } from "./world.ts";
+import { lights } from "./light.ts";
+import { Cabin, CABIN_BACK, CABIN_UP, EYE, cabinUniforms } from "./cabin.ts";
+import { Pipeline } from "./post.ts";
+import { Sound } from "./audio.ts";
+import { DEFAULTS, load, store, type Settings } from "./save.ts";
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const saved = load(), cfg: Settings = saved.settings, best = saved.records;
+const keep = () => store(cfg, best);
+const TEMPERATURE = -27, SPRINT_SEED = 0x1e53a27c, SAFE_AFTER = 10000;
+const touch = matchMedia("(pointer: coarse)").matches;
+document.body.classList.toggle("touch", touch);
+
+// --- renderer and scene ---
+const canvas = $<HTMLCanvasElement>("view");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance", preserveDrawingBuffer: false });
+renderer.outputColorSpace = THREE.LinearSRGBColorSpace; renderer.info.autoReset = true;
+const rearTan = new THREE.Vector2(1.35, 0.5), rear = new THREE.WebGLRenderTarget(touch ? 512 : 896, touch ? 190 : 332, { type: THREE.HalfFloatType });
+const world = new World(renderer, touch), cabin = new Cabin(world.noise, rear.texture, rearTan), pipe = new Pipeline(touch), sound = new Sound(cfg.mix);
+const wcam = new THREE.PerspectiveCamera(60, 1, 0.3, 460), ccam = new THREE.PerspectiveCamera(60, 1, 0.03, 9), rcam = new THREE.PerspectiveCamera(60, 1, 0.6, 180);
+rcam.projectionMatrix.makePerspective(-0.6 * rearTan.x, 0.6 * rearTan.x, 0.6 * rearTan.y, -0.6 * rearTan.y, 0.6, 180); rcam.projectionMatrixInverse.copy(rcam.projectionMatrix).invert();
+
+// --- run state ---
+type Phase = "menu" | "drive" | "pause" | "over";
+let phase: Phase = "menu", mode: Mode = "rally", seed = 1, track: Track, car: Car, runTime = 0, metres = 0, toBeat = 0, time = 0, scale = 1, note = "", finishing = false;
+const input: Input = { steer: 0, throttle: 0, brake: 0, handbrake: 0, digital: true, assist: true };
+const held = { left: false, right: false, gas: false, brake: false, hand: false };
+const look = { x: 0, y: 0, tx: 0, ty: 0, drag: -1, px: 0, py: 0 };
+
+function readHash() { const m = /rally=([0-9a-f]{1,8})/i.exec(location.hash); mode = location.hash.includes("sprint") ? "sprint" : "rally"; seed = m ? parseInt(m[1], 16) >>> 0 : crypto.getRandomValues(new Uint32Array(1))[0]; }
+function newRun(at = 0) {
+  track = new Track(mode === "sprint" ? SPRINT_SEED : seed, mode);
+  car = new Car(surfaceOf(track), track.station(at) + 6); runTime = 0; toBeat = best.rally; finishing = false; note = "";
+  world.reset(track); cabin.glass.reset(); metres = track.metres(car.s) - 6; for (let i = 0; i < 3; i++) world.update(car, new THREE.Vector3(car.x, track.height(car.s) + 1.5, 0), car.s, 0, time, 99);
+  prev.s = car.s; prev.x = car.x; prev.yaw = car.yaw; hasPrev = false;
+  history.replaceState(null, "", mode === "sprint" ? "#sprint" : `#rally=${seed.toString(16).toUpperCase().padStart(8, "0")}`); labels();
+}
+const prev = { s: 0, x: 0, yaw: 0 }; let hasPrev = false;
+
+// --- formatting and panels ---
+const clock = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0").replace(".", ",")}`;
+const far = (m: number) => (m < 1000 ? `${Math.floor(m)} м` : `${(m / 1000).toFixed(2).replace(".", ",")} км`);
+function labels() {
+  $("m-rally").setAttribute("aria-pressed", String(mode === "rally")); $("m-sprint").setAttribute("aria-pressed", String(mode === "sprint"));
+  $("b-rally").textContent = best.rally ? `рекорд ${far(best.rally)}` : "случайная трасса"; $("b-sprint").textContent = best.sprint ? `рекорд ${clock(best.sprint)}` : "одна трасса на время";
+  $("copy").textContent = `Трасса ${seed.toString(16).toUpperCase().padStart(8, "0")}`; $("copy").parentElement!.hidden = mode === "sprint";
+  $("mute").textContent = cfg.sound ? "Звук вкл" : "Звук выкл"; sound.setMuted(!cfg.sound);
+}
+let toastTimer = 0; const toast = (t: string) => { const e = $("toast"); e.textContent = t; e.hidden = false; clearTimeout(toastTimer); toastTimer = window.setTimeout(() => { e.hidden = true; }, 2400); };
+function go(p: Phase) {
+  phase = p; $("intro").hidden = p !== "menu"; $("hud").hidden = p === "menu" || !cfg.hud; $("panel").hidden = p !== "pause" && p !== "over"; $("touch").hidden = !touch || p !== "drive";
+  $("menu").hidden = p === "menu"; $("resume").hidden = p === "over"; document.body.className = `${touch ? "touch " : ""}${p}`; if (p !== "drive") for (const k of Object.keys(held) as (keyof typeof held)[]) held[k] = false;
+}
+function start() { void sound.start(); if (phase === "menu" || phase === "over") newRun(); go("drive"); if (touch && innerHeight > innerWidth) toast("Поверни телефон: в горизонтали видно весь салон"); }
+function pause() { if (phase === "drive") { $("p-title").textContent = "Пауза"; $("p-text").textContent = "Коротко потяни ручник в повороте, держи газ и лови машину рулём в сторону заноса."; go("pause"); } else if (phase === "pause") go("drive"); }
+function finish(title: string, text: string) { $("p-title").textContent = title; $("p-text").textContent = text; keep(); labels(); go("over"); }
+function summary() { return `${far(metres)} за ${clock(runTime)}\nСамый длинный занос ${Math.round(car.longestSlide)} м, угол до ${Math.round(car.bestSlide)}°`; }
+
+// --- settings ---
+type Row = { label: string; min: number; max: number; step: number; get(): number; set(v: number): void; text(v: number): string } | { label: string; options: [string, string][]; get(): string; set(v: string): void } | { label: string; button: string; press(): void };
+const num = (label: string, key: "focal" | "seatX" | "seatY" | "seatZ" | "pitch" | "lean" | "shake", min: number, max: number, step: number, text: (v: number) => string): Row => ({ label, min, max, step, text, get: () => cfg[key], set: (v: number) => { cfg[key] = v; } });
+const flag = (label: string, key: "speedLens" | "optics" | "assist" | "hands" | "hud"): Row => ({ label, options: [["1", "Включено"], ["0", "Выключено"]], get: () => (cfg[key] ? "1" : "0"), set: (v: string) => { cfg[key] = v === "1"; } });
+const vol = (label: string, key: keyof Settings["mix"]): Row => ({ label, min: 0, max: 1, step: 0.05, get: () => cfg.mix[key], set: (v: number) => { cfg.mix[key] = v; }, text: v => `${Math.round(v * 100)}%` });
+const cm = (v: number) => `${v > 0 ? "+" : ""}${v} см`, pc = (v: number) => `${Math.round(v * 100)}%`;
+const TABS: Record<string, Row[]> = {
+  view: [
+    { label: "Качество", options: [["auto", "Авто"], ["high", "Высокое · 1080p"], ["medium", "Среднее · 720p"], ["low", "Низкое · 540p"]], get: () => cfg.quality, set: (v: string) => { cfg.quality = v as Settings["quality"]; scale = 1; } },
+    num("Фокусное расстояние", "focal", 14, 35, 0.5, v => `${v} мм`), num("Влево / вправо", "seatX", -10, 10, 1, cm), num("Ниже / выше", "seatY", -8, 8, 1, cm), num("Назад / вперёд", "seatZ", -12, 10, 1, cm), num("Наклон взгляда", "pitch", -8, 8, 0.5, v => `${v > 0 ? "+" : ""}${v}°`),
+    num("Наклон головы", "lean", 0, 2, 0.05, pc), num("Тряска при ударах", "shake", 0, 2, 0.05, pc), flag("Расширение кадра на скорости", "speedLens"), flag("Оптика объектива", "optics"),
+    { label: "", button: "Вернуть вид по умолчанию", press: () => { const { mix: _m, quality: _q, sound: _s, ...rest } = DEFAULTS; void _m; void _q; void _s; Object.assign(cfg, rest); rows("view"); } },
+  ],
+  drive: [flag("Помощь в заносе", "assist"), flag("Руки на руле", "hands"), flag("Показывать приборы на экране", "hud"), { label: "Дворники", button: "Взмах", press: () => cabin.glass.wipe() }],
+  sound: [vol("Общая громкость", "master"), vol("Мотор", "engine"), vol("Выхлоп", "exhaust"), vol("Ветер", "wind"), vol("Снег и шины", "snow"), vol("Удары", "impacts"), vol("Дворники", "wipers"), vol("Музыка", "music"), { label: "Магнитола", button: "Добавить свои треки", press: () => $("files").click() }, { label: "", button: "Следующий трек", press: () => { sound.play(sound.index + 1); if (sound.index >= 0) toast(sound.tracks[sound.index].name); } }],
+};
+function rows(tab: string) {
+  document.querySelectorAll<HTMLElement>("[data-tab]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tab === tab)));
+  $("settings").replaceChildren(...TABS[tab].map((r, i) => {
+    const d = document.createElement("div"), l = document.createElement("label"); d.className = "set"; l.textContent = r.label; l.htmlFor = `set${i}`; d.append(l);
+    if ("button" in r) { const b = document.createElement("button"); b.id = `set${i}`; b.textContent = r.button; b.onclick = () => { r.press(); keep(); }; d.append(b); }
+    else if ("options" in r) { const s = document.createElement("select"); s.id = `set${i}`; for (const [v, t] of r.options) s.add(new Option(t, v)); s.value = r.get(); s.onchange = () => { r.set(s.value); keep(); }; d.append(s); }
+    else { const n = document.createElement("input"), o = document.createElement("output"); n.type = "range"; n.id = `set${i}`; n.min = String(r.min); n.max = String(r.max); n.step = String(r.step); n.value = String(r.get()); o.textContent = r.text(r.get()); n.oninput = () => { r.set(Number(n.value)); o.textContent = r.text(Number(n.value)); keep(); }; d.append(n, o); }
+    return d;
+  }));
+}
+document.querySelectorAll<HTMLElement>("[data-tab]").forEach(b => { b.onclick = () => rows(b.dataset.tab!); }); rows("view");
+
+// --- controls ---
+const KEYS: Record<string, keyof typeof held> = { KeyA: "left", ArrowLeft: "left", KeyD: "right", ArrowRight: "right", KeyW: "gas", ArrowUp: "gas", KeyS: "brake", ArrowDown: "brake", Space: "hand" };
+addEventListener("keydown", e => {
+  if (e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).tagName === "INPUT" && e.code !== "Escape") return;
+  const k = KEYS[e.code];
+  if (k && (phase === "drive" || (phase === "menu" && k === "gas"))) { e.preventDefault(); if (phase === "menu" && !e.repeat) start(); held[k] = true; return; }
+  if (e.repeat) return;
+  if (e.code === "Escape") pause(); else if (e.code === "KeyR" && phase !== "menu") { newRun(); go("drive"); } else if (e.code === "KeyE") cabin.glass.wipe();
+  else if (e.code === "KeyM") $("mute").click(); else if (e.code === "KeyL") $("full").click(); else if (e.code === "KeyV") $("rec").click(); else if (e.code === "KeyH") { cfg.hud = !cfg.hud; go(phase); }
+});
+addEventListener("keyup", e => { const k = KEYS[e.code]; if (k) held[k] = false; });
+addEventListener("blur", () => { if (phase === "drive") pause(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden && phase === "drive") pause(); });
+document.querySelectorAll<HTMLElement>("[data-k]").forEach(b => { const k = b.dataset.k as keyof typeof held, set = (v: boolean) => (e: Event) => { e.preventDefault(); held[k] = v; b.classList.toggle("on", v); }; b.addEventListener("pointerdown", set(true)); for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(t, set(false)); b.addEventListener("contextmenu", e => e.preventDefault()); });
+canvas.addEventListener("pointerdown", e => { look.drag = e.pointerId; look.px = e.clientX; look.py = e.clientY; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener("pointermove", e => { if (e.pointerId !== look.drag) return; look.tx = clamp(look.tx + (e.clientX - look.px) * 0.004, -2.1, 2.1); look.ty = clamp(look.ty + (e.clientY - look.py) * 0.003, -0.8, 0.5); look.px = e.clientX; look.py = e.clientY; });
+for (const t of ["pointerup", "pointercancel"] as const) canvas.addEventListener(t, () => { look.drag = -1; });
+$("go").onclick = start; $("menu").onclick = pause; $("resume").onclick = pause; $("restart").onclick = () => { newRun(); go("drive"); }; $("home").onclick = () => { newRun(); go("menu"); };
+$("m-rally").onclick = () => { mode = "rally"; newRun(); }; $("m-sprint").onclick = () => { mode = "sprint"; newRun(); }; $("reroll").onclick = () => { seed = crypto.getRandomValues(new Uint32Array(1))[0]; newRun(); };
+$("copy").onclick = () => { navigator.clipboard?.writeText(location.href).then(() => toast("Ссылка на трассу скопирована"), () => toast(location.href)); };
+$("mute").onclick = () => { cfg.sound = !cfg.sound; void sound.start(); labels(); keep(); };
+$("full").onclick = () => { if (document.fullscreenElement) void document.exitFullscreen(); else document.documentElement.requestFullscreen?.().then(() => (screen.orientation as unknown as { lock?(o: string): Promise<void> }).lock?.("landscape")).catch(() => undefined); };
+$<HTMLInputElement>("files").onchange = e => { void sound.start(); const f = (e.target as HTMLInputElement).files; if (f?.length) { sound.addFiles(f); toast(`Добавлено треков: ${f.length}`); } };
+addEventListener("hashchange", () => { readHash(); newRun(); go("menu"); });
+
+// --- video capture ---
+let recorder: MediaRecorder | null = null;
+$("rec").onclick = () => {
+  if (recorder) { recorder.stop(); return; }
+  if (!canvas.captureStream || typeof MediaRecorder === "undefined") { toast("Этот браузер не умеет записывать видео"); return; }
+  void sound.start().then(() => {
+    const s = canvas.captureStream(30); sound.stream()?.getAudioTracks().forEach(t => s.addTrack(t));
+    const type = ["video/mp4;codecs=avc1.640028,mp4a.40.2", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm"].find(t => MediaRecorder.isTypeSupported(t)), parts: Blob[] = [];
+    recorder = new MediaRecorder(s, { mimeType: type, videoBitsPerSecond: 14e6 }); $("rec").classList.add("on"); recorder.ondataavailable = e => { if (e.data.size) parts.push(e.data); };
+    recorder.onstop = () => { recorder = null; $("rec").classList.remove("on"); const a = document.createElement("a"), b = new Blob(parts, { type }); a.href = URL.createObjectURL(b); a.download = `zimnik-${Date.now()}.${type?.includes("mp4") ? "mp4" : "webm"}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); toast("Запись сохранена"); };
+    recorder.start(1000); toast("Запись пошла. Нажми ещё раз, чтобы остановить");
+  });
+};
+
+function readInput() {
+  let steer = Number(held.right) - Number(held.left), gas = Number(held.gas), brake = Number(held.brake), hand = Number(held.hand), digital = true;
+  const pad = navigator.getGamepads?.().find(p => p?.connected);
+  if (pad) { const x = pad.axes[0] ?? 0, a = Math.abs(x) < 0.08 ? 0 : x; if (a) { steer = Math.sign(a) * ((Math.abs(a) - 0.08) / 0.92) ** 1.3; digital = false; } gas = Math.max(gas, pad.buttons[7]?.value ?? 0); brake = Math.max(brake, pad.buttons[6]?.value ?? 0); if (pad.buttons[0]?.pressed) hand = 1; if (pad.buttons[3]?.pressed) cabin.glass.wipe(); }
+  Object.assign(input, { steer, throttle: gas, brake, handbrake: hand, digital, assist: cfg.assist });
+}
+
+// --- one simulation step ---
+function advance() {
+  prev.s = car.s; prev.x = car.x; prev.yaw = car.yaw; car.advance(input);
+  if (phase !== "drive") return;
+  const m = track.metres(car.s) - 6; metres = Math.max(metres, m); if (runTime > 0 || car.speed > 0.3) runTime += STEP;
+  for (const e of car.events) { sound.event(e); if (e.kind === "bank" || e.kind === "tree" || e.kind === "crash") cabin.glass.splash(e.side || 1, e.force); if (e.kind === "pole" && e.id !== undefined) world.poleDown(e.id, time, e.side); }
+  car.events.length = 0;
+  if (car.crashed && car.crashAge > 1.7 && !finishing) {
+    if (mode === "rally" && metres >= SAFE_AFTER && car.crashAge < 4) return;
+    if (mode === "rally" && metres >= SAFE_AFTER) { const down = car.downPoles, c = new Car(surfaceOf(track), track.station(m + 2)); c.u = c.speed = 5; c.downPoles = down; c.longestSlide = car.longestSlide; c.bestSlide = car.bestSlide; for (const w of c.wheels) w.spin = 5; car = c; hasPrev = false; prev.s = c.s; prev.x = c.x; prev.yaw = c.yaw; return; }
+    finishing = true; const fresh = mode === "rally" && metres > Math.max(toBeat, 300); best.slide = Math.max(best.slide, car.longestSlide); finish(fresh ? "Новый рекорд" : "Дерево победило", summary());
+  }
+  if (mode === "sprint" && m >= SPRINT_LENGTH && !finishing) { finishing = true; const fresh = !best.sprint || runTime < best.sprint; if (fresh) best.sprint = runTime; finish(fresh ? "Новый рекорд" : "Финиш", `Время ${clock(runTime)}${fresh ? "" : `, рекорд ${clock(best.sprint)}`}\nСамый длинный занос ${Math.round(car.longestSlide)} м`); }
+  if (mode === "rally" && metres > best.rally && metres > 300) best.rally = metres;
+}
+
+// --- HUD ---
+let hudWait = 0;
+function hud(dt: number) {
+  hudWait -= dt; if (hudWait > 0) return; hudWait = 0.05;
+  $("kmh").textContent = String(Math.round(car.speed * 3.6)); $("gear").textContent = car.gear < 0 ? "R" : String(car.shift >= 0 ? car.nextGear : car.gear);
+  $("time").textContent = clock(runTime); $("dist").textContent = mode === "sprint" ? `${Math.floor(metres)} / ${SPRINT_LENGTH} м` : far(metres); $("fill").style.width = `${mode === "sprint" ? (metres / SPRINT_LENGTH) * 100 : (metres % 1000) / 10}%`;
+  const b = track.nextBend(car.s), n = $("note"); n.classList.toggle("on", !!b);
+  if (b) { const d = Math.max(0, b.a - car.s); $("arrow").className = b.dir < 0 ? "l" : ""; $("advice").textContent = String(b.advice); $("ahead").textContent = d > 5 ? `через ${Math.round(d / 10) * 10} м` : "сейчас"; n.classList.toggle("hot", car.speed * 3.6 > b.advice + 14); }
+  const deg = Math.abs(car.beta) * 57.3; const off = Math.abs(car.x - track.x(car.s));
+  note = car.crashed ? "" : car.gear < 0 ? "Задний ход" : car.slideLength > 4 ? `Занос ${Math.round(Math.min(90, deg))}° · ${Math.round(car.slideLength)} м` : Math.abs(((car.yaw - Math.atan(track.slope(car.s)) + Math.PI) % (2 * Math.PI)) - Math.PI) > 1.9 && car.speed > 2 ? "Не в ту сторону" : off > 6.3 ? "В сугробе. Сдай назад или газуй к дороге" : "";
+  $("state").textContent = note;
+}
+
+// --- cameras and drawing ---
+const carM = new THREE.Matrix4(), cabM = new THREE.Matrix4(), inv = new THREE.Matrix4(), headM = new THREE.Matrix4(), q = new THREE.Quaternion(), eul = new THREE.Euler(), one = new THREE.Vector3(1, 1, 1), prevVP = new THREE.Matrix4(), prevCam = new THREE.Matrix4();
+let po = { x: 0, s: 0, h: 0 }, frame = 0, lens = 1; const snowCol = new THREE.Color(), sideCol = new THREE.Color();
+function draw(dt: number, alpha: number, out: THREE.WebGLRenderTarget | null = null) {
+  frame++;
+  // Interpolated pose between two physics steps.
+  const real = { s: car.s, x: car.x, yaw: car.yaw }; car.s = lerp(prev.s, real.s, alpha); car.x = lerp(prev.x, real.x, alpha); car.yaw = lerp(prev.yaw, real.yaw, alpha);
+  const off = car.x - track.x(car.s), base = track.height(car.s) + clamp(off, -7, 7) * track.tilt(car.s) + car.heave * 1.0;
+  const placeCar = () => { carM.compose(new THREE.Vector3(car.x - world.ox, base - world.oh, -(car.s - world.os)), q.setFromEuler(eul.set(car.roadPitch + car.pitch, -car.yaw, car.roadRoll + car.roll, "YXZ")), one); cabM.makeTranslation(0, CABIN_UP, CABIN_BACK).premultiply(carM); };
+  // Head in the cabin.
+  look.x += (look.tx - look.x) * (1 - Math.exp(-dt * 12)); look.y += (look.ty - look.y) * (1 - Math.exp(-dt * 12)); if (look.drag < 0) { const k = Math.exp(-dt * 3); look.tx *= k; look.ty *= k; }
+  const into = clamp(car.beta, -0.7, 0.7) * 0.3 * step01(3, 10, car.speed) + clamp(car.r, -1, 1) * 0.05, yaw = -into - look.x, L = cfg.lean, K = cfg.shake, shiver = Math.sin(car.s * 5.1) * Math.sin(car.s * 1.7) * 0.0012 * step01(2, 25, car.speed) * K;
+  gaze += (yaw - gaze) * (1 - Math.exp(-dt * 7)); const g = look.drag >= 0 || Math.abs(look.x) > 0.02 ? yaw : gaze;
+  const eye = new THREE.Vector3(EYE.x + cfg.seatX / 100 + car.headX * L + Math.sin(-g) * 0.05, EYE.y + cfg.seatY / 100 + car.headY * K + shiver, EYE.z - cfg.seatZ / 100 + (1 - Math.cos(g)) * 0.05 - (phase === "menu" ? 0 : 0));
+  headM.compose(eye, q.setFromEuler(eul.set(-0.105 + cfg.pitch / 57.3 - look.y + car.headNod * K, g, -car.headRoll * L, "YXZ")), one);
+  placeCar(); const headAbs = eye.clone().applyMatrix4(cabM);
+  world.update(car, new THREE.Vector3(headAbs.x + world.ox, headAbs.y + world.oh, 0), -(headAbs.z) + world.os, dt, time, touch ? 1 : 2); placeCar();
+  inv.copy(cabM).invert(); cabinUniforms.uCam.value.copy(eye);
+  lights.uHeadPos.value.set(0, 0.68, -2.1).applyMatrix4(carM); const e = carM.elements; lights.uHeadRight.value.set(e[0], e[1], e[2]); lights.uHeadUp.value.set(e[4], e[5], e[6]); lights.uHeadFwd.value.set(-e[8], -e[9], -e[10]); lights.uHead.value += ((car.crashed ? 0.35 : 1) - lights.uHead.value) * Math.min(1, dt * 6);
+  world.sample(new THREE.Vector3(0, 0.4, -9).applyMatrix4(carM), snowCol); snowCol.multiplyScalar(0.42).add(new THREE.Color(0.055, 0.052, 0.046)); world.sample(new THREE.Vector3(-4, 0.4, 0).applyMatrix4(carM), sideCol); sideCol.multiplyScalar(0.4);
+  cabin.light(inv, snowCol, sideCol); cabin.update(car, dt, cfg.hands); cabin.cluster.update(car, metres, dt, TEMPERATURE); cabin.monitor.update(track, car, metres, dt, TEMPERATURE); cabin.glass.update(renderer, dt, car.speed);
+
+  // Lens: 36 mm wide equivalent, a touch wider at speed; wide phones gain width, not lose height.
+  const want = cfg.speedLens ? 1 + 0.13 * step01(75, 150, car.speed * 3.6) : 1; lens += (want - lens) * (1 - Math.exp(-dt * 1.6));
+  const asp = pipe.w / pipe.h, optics = cfg.optics, k = optics ? 0.12 : 0, tanH = (18 / cfg.focal) * lens * (asp > 1.78 ? Math.sqrt(asp / 1.78) : asp < 1.2 ? 0.72 : 1) * (1 + k * 0.55), tanV = tanH / asp;
+  for (const [c, n, f] of [[wcam, 0.35, 460], [ccam, 0.03, 9]] as const) { c.projectionMatrix.makePerspective(-n * tanH, n * tanH, n * tanV, -n * tanV, n, f); c.projectionMatrixInverse.copy(c.projectionMatrix).invert(); c.matrixAutoUpdate = false; }
+  ccam.matrix.copy(headM); ccam.updateMatrixWorld(true); wcam.matrix.multiplyMatrices(cabM, headM); wcam.updateMatrixWorld(true);
+  if (!hasPrev) { prevCam.copy(wcam.matrixWorld); po = { x: world.ox, s: world.os, h: world.oh }; hasPrev = true; }
+  const p = prevCam.elements; p[12] -= world.ox - po.x; p[13] -= world.oh - po.h; p[14] += world.os - po.s; po = { x: world.ox, s: world.os, h: world.oh };
+  prevVP.multiplyMatrices(wcam.projectionMatrix, prevCam.clone().invert());
+
+  if (frame % (touch ? 3 : 2) === 0 || out) {
+    // Rear view for all three mirrors, from the middle of the car looking back.
+    rcam.matrixAutoUpdate = false; rcam.matrix.compose(new THREE.Vector3(0, 1.25, 0.9), q.setFromEuler(eul.set(0, Math.PI, 0)), one).premultiply(cabM); rcam.updateMatrixWorld(true);
+    const eyeKeep = lights.uEye.value.clone(); lights.uEye.value.setFromMatrixPosition(rcam.matrixWorld); renderer.setClearColor(0, 1); renderer.setRenderTarget(rear); renderer.render(world.scene, rcam); lights.uEye.value.copy(eyeKeep);
+  }
+  const menu = phase === "menu" || phase === "pause" || phase === "over";
+  pipe.render(renderer, world.scene, wcam, cabin.scene, ccam, prevVP, world.glowScene, world.glowDepth, { distortion: k, fringe: optics ? 0.0035 : 0, grain: optics ? 0.035 : 0, bloom: 0.085, blur: optics && !menu, dim: menu ? 0.8 : 1 }, time, out);
+  prevCam.copy(wcam.matrixWorld); car.s = real.s; car.x = real.x; car.yaw = real.yaw;
+}
+let gaze = 0;
+
+function resize() {
+  const w = innerWidth, h = innerHeight, cap = { high: 1080, medium: 720, low: 540, auto: touch ? 640 : 1080 }[cfg.quality], short = Math.min(w, h) * Math.min(devicePixelRatio || 1, 2), k = (Math.min(1, cap / short) * short) / Math.min(w, h) * (cfg.quality === "auto" ? scale : 1);
+  const a = Math.max(320, Math.round((w * k) / 2) * 2), b = Math.max(180, Math.round((h * k) / 2) * 2); if (canvas.width !== a || canvas.height !== b) renderer.setSize(a, b, false); pipe.size(a, b);
+}
+
+// --- main loop ---
+let last = 0, debt = 0, slow = 0, quick = 0;
+function tick(now: number) {
+  requestAnimationFrame(tick); const raw = (now - last) / 1000; last = now; const dt = clamp(raw, 0, 0.1); resize();
+  if (phase === "pause" || phase === "over") { sound.update(car, 0, phase === "over" && !cfg.sound); if (phase === "over") time += dt; draw(phase === "over" ? dt : 0, 1); return; }
+  time += dt; readInput(); if (phase === "menu") Object.assign(input, { steer: 0, throttle: 0, brake: 0, handbrake: 0 });
+  debt += dt; while (debt >= STEP && (phase === "drive" || phase === "menu")) { advance(); debt -= STEP; }
+  draw(dt, clamp(debt / STEP, 0, 1)); if (phase === "drive") hud(dt); sound.update(car, cabin.glass.motion, phase === "drive");
+  // Automatic resolution: back off when frames run long, recover slowly.
+  if (cfg.quality === "auto" && raw < 0.2) { slow = raw > 1 / 42 ? slow + raw : Math.max(0, slow - raw * 0.5); quick = raw < 1 / 56 ? quick + raw : 0; if (slow > 1 && scale > 0.5) { scale = Math.max(0.5, scale - 0.1); slow = 0; quick = 0; } else if (quick > 14 && scale < 1) { scale = Math.min(1, scale + 0.1); quick = 0; } }
+}
+readHash(); newRun(); resize(); go("menu");
+canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); toast("Видеокарта перезапустилась. Обнови страницу"); });
+requestAnimationFrame(t => { last = t; tick(t); const l = $("load"); l.style.opacity = "0"; setTimeout(() => l.remove(), 700); });
+
+if (import.meta.env.DEV) Object.assign(window, { zimnik: { get car() { return car; }, get track() { return track; }, input, advance, draw, go, held, cfg, look, cabin, world, renderer, setTime(t: number) { time = t; }, reset: newRun, stop() { (window as unknown as { requestAnimationFrame: unknown }).requestAnimationFrame = () => 0; } } });

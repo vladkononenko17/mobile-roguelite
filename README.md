@@ -1,6 +1,6 @@
 # Neon Hollow: Dustline
 
-> This repo also hosts six more games: **«Не клюёт»** (fishing rage-management roguelite) at `/fishing/` — see [its section](#не-клюёт-fishing) — **«Розшук»** (Ukrainian-language survival stealth roguelite) at `/rozshuk/` — see [its section](#розшук-rozshuk) — **«Чотири стіни»** (a psychological roguelite about four years inside one flat) at `/stiny/` — see [its section](#чотири-стіни-stiny) — **«Тікай!»** (a Subway Surfers–style roguelite runner: escape on foot and by car) at `/tikai/` — see [its section](#тікай-tikai) — **«Ставка»** (a geopolitical strategy roguelite: you are the President of Ukraine) at `/stavka/` — see [its section](#ставка-stavka) — and **«З гірки!»** (a sledding runner roguelite: hitch a train of kids behind your sled and race home through a Ukrainian winter) at `/zhirky/` — see [its section](#з-гірки-zhirky).
+> This repo also hosts more games: **«Не клюёт»** (fishing rage-management roguelite) at `/fishing/` — see [its section](#не-клюёт-fishing) — **«Розшук»** (Ukrainian-language survival stealth roguelite) at `/rozshuk/` — see [its section](#розшук-rozshuk) — **«Чотири стіни»** (a psychological roguelite about four years inside one flat) at `/stiny/` — see [its section](#чотири-стіни-stiny) — **«Тікай!»** (a Subway Surfers–style roguelite runner: escape on foot and by car) at `/tikai/` — see [its section](#тікай-tikai) — **«Ставка»** (a geopolitical strategy roguelite: you are the President of Ukraine) at `/stavka/` — see [its section](#ставка-stavka) — and **«З гірки!»** (a sledding runner roguelite: hitch a train of kids behind your sled and race home through a Ukrainian winter) at `/zhirky/` — see [its section](#з-гірки-zhirky) — and **«Зимник»** (a night rally on a snowy forest road, from the driver's seat) at `/zimnik/` — see [its section](#зимник-zimnik).
 
 A mobile-first comic-wasteland action roguelite inspired by the tactile weapon loop of arcade survival shooters. The game runs directly in the browser and is designed for portrait play on iPhone.
 
@@ -142,6 +142,18 @@ A sixth game in the same toolchain, in Ukrainian, served at `/mobile-roguelite/s
 Rules are pure TypeScript — `stavka/src/sim.ts` (the week, the wave and interceptions, strike routes and risk, allies and conditions, the front, endings) and `stavka/src/content.ts` (regions, threats, air defence, weapons, targets, zones, allies, decisions, perks, advisors) — covered by `tests/stavka.test.mjs`, including a bot that should usually last 16 weeks and a lazy one that should lose. Numbers are game numbers, not real specifications; strikes only target military and industrial sites. The map (`stavka/src/geo.ts`) is Natural Earth 1:50m (public domain, via world-atlas), clipped and simplified, with Crimea drawn as Ukraine. The world (`stavka/src/Scene3D.ts`) and every model — Shahed, Х-101, Калібр, Іскандер, Кинджал, Лютий, Нептун, Фламінго, Storm Shadow, ATACMS, the air-defence vehicles, Tu-95s, warships, refineries, depots — are low-poly geometry built in code (`stavka/src/three/models.ts`) in the ink-outline toon style of the other games, with the post-processing of «Чотири стіни». There are no voices: text, a synthesized air-raid siren, launches, machine-gun bursts, blasts and the drone of Shaheds overhead.
 
 Controls: drag to move the map, pinch or wheel to zoom, tap to select. For playtesting, open `/stavka/#test`: a ТЕСТ button jumps to any week, adds money or stock, reveals air defence, sets trust, gives every perk, makes missiles endless, starts or ends the night, or loses the run. From the console: `__stavka.run`, `__stavka.night`, and `__stavka.speed = 10` to run the simulation faster.
+
+## «Зимник» (zimnik)
+
+A night drive on a snow-covered forest road, seen from the driver's seat of a large early-2000s SUV. Served at `/mobile-roguelite/zimnik/`. Two modes: an endless rally on a seeded road (`#rally=12C8659E` is a shareable link) and a 2.5 km sprint against the clock.
+
+- **Handling** (`zimnik/src/physics.ts`): a rigid body on four load-sensitive tyres at 120 Hz, with weight transfer, ruts, snow banks, a slipping rear axle, a handbrake and an optional slide helper. The constants in `TUNE` were fitted to telemetry of reference manoeuvres; `tests/zimnik.test.mjs` keeps them there and also drives whole stages with an autopilot.
+- **Road** (`track.ts`): bends, hills, camber, clearings, street lamps, markers and trees, all derived from the seed.
+- **Picture** (`light.ts`, `world.ts`, `trees.ts`, `cabin.ts`, `arms.ts`, `glass.ts`, `post.ts`): lamp glow in the haze is integrated per pixel; light enters the cabin only through the windows; the three mirrors reflect a real rear view; flakes stick to the windscreen until the wipers clear them.
+- **Sound** (`audio.ts`): fully synthesised, plus your own tracks through the car stereo.
+- **Origin:** the idea and the feel follow the public web demo "−34°" by mamon.xx. The code, models and textures here are written from scratch; none of the demo's files are included. The cabin carries no maker's badges.
+
+Keys: W/S or arrows, A/D steer, Space handbrake, E wipers, drag to look around, H hide the HUD, V record a video, R restart, Esc pause and settings. Gamepads and touch work too.
 
 ## «З гірки!» (zhirky)
 
