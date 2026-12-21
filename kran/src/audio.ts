@@ -74,8 +74,9 @@ export class Sound {
     this.mechBus.connect(this.master);
     this.mechBus.connect(mechWet).connect(this.verbIn);
 
+    // the city and the underpass around you: half as loud as before, the machine stays as it was
     this.ambBus = ctx.createGain();
-    this.ambBus.gain.value = 1;
+    this.ambBus.gain.value = 0.5;
     const aWet = ctx.createGain();
     aWet.gain.value = 0.6;
     this.ambBus.connect(this.master);
@@ -117,7 +118,7 @@ export class Sound {
     air.connect(abp).connect(ag).connect(this.ambBus);
     air.start();
     // fluorescent tubes
-    for (const [f, v] of [[100, 0.006], [200, 0.003]] as const) {
+    for (const [f, v] of [[100, 0.003], [200, 0.0015]] as const) {
       const o = ctx.createOscillator();
       o.frequency.value = f;
       const g = ctx.createGain();
@@ -251,8 +252,8 @@ export class Sound {
     g.gain.value = 0;
     const len = 0.25 + Math.random() * 0.4;
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.03, t + 0.03);
-    g.gain.setValueAtTime(0.03, t + len);
+    g.gain.exponentialRampToValueAtTime(0.015, t + 0.03);
+    g.gain.setValueAtTime(0.015, t + len);
     g.gain.exponentialRampToValueAtTime(0.0001, t + len + 0.1);
     f.connect(g).connect(this.verbIn);
     for (const m of [1, 1.26]) {
@@ -291,7 +292,7 @@ export class Sound {
     f.frequency.value = 110;
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.35, t + 4);
+    g.gain.exponentialRampToValueAtTime(0.175, t + 4);
     g.gain.exponentialRampToValueAtTime(0.0001, t + 10);
     s.connect(f).connect(g).connect(this.master);
     s.start(t);

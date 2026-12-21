@@ -536,6 +536,8 @@ function adaptQuality(dt: number): void {
 
 // ---------------------------------------------------------------- loop
 let last = performance.now();
+/** Automated checks can stop the clock and step the machine by exact amounts. */
+let testHold = false;
 let hudT = 0;
 let lastSec = -1;
 function frame(now: number): void {
@@ -543,7 +545,7 @@ function frame(now: number): void {
   const dt = Math.min(0.05, rawDt);
   last = now;
   readInput();
-  game.update(dt, input);
+  if (!testHold) game.update(dt, input);
   handleEvents();
   updateCoins(dt);
   updateCamera(dt);
@@ -594,4 +596,14 @@ function frame(now: number): void {
 requestAnimationFrame(frame);
 
 // test hooks for automated checks
-(window as unknown as { kran: unknown }).kran = { game, save, setView, setZoom, camera, fps: () => fpsAvg, pr: () => renderer.getPixelRatio() + "/" + perfChecks };
+(window as unknown as { kran: unknown }).kran = {
+  game, save, setView, setZoom, camera, fps: () => fpsAvg, pr: () => renderer.getPixelRatio() + "/" + perfChecks,
+  hold: (on: boolean) => { testHold = on; },
+  advance: (sec: number) => {
+    for (let i = 0; i < Math.round(sec * 60); i++) {
+      game.update(1 / 60, { x: 0, z: 0 });
+      updateCamera(1 / 60);
+    }
+    game.events.length = 0;
+  },
+};

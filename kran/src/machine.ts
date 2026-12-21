@@ -353,44 +353,65 @@ function billTex(): THREE.CanvasTexture {
 /** The claw: a chrome head on a cable and three hinged prongs. */
 export function makeClaw(): ClawRig {
   const group = new THREE.Group();
-  const head = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.046, 0.085, 16), chrome);
-  head.position.y = 0.045;
+  // chrome head: a turned profile (lathe) with a bevelled bottom and a coloured band
+  const prof = [
+    [0.0, -0.004], [0.034, -0.004], [0.038, 0.0], [0.04, 0.006], [0.041, 0.06], [0.044, 0.064], [0.044, 0.08],
+    [0.04, 0.084], [0.028, 0.092], [0.02, 0.1], [0.018, 0.122], [0.0, 0.124],
+  ].map(([x, y]) => new THREE.Vector2(x, y));
+  const head = new THREE.Mesh(new THREE.LatheGeometry(prof, 48), chrome);
   group.add(head);
-  const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.014, 16), new THREE.MeshStandardMaterial({ color: 0xd23b2b, roughness: 0.4 }));
-  ring.position.y = 0.072;
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.0425, 0.0045, 12, 48), new THREE.MeshStandardMaterial({ color: 0xd23b2b, roughness: 0.35 }));
+  ring.rotation.x = Math.PI / 2;
+  ring.position.y = 0.07;
   group.add(ring);
-  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.03, 0.03, 12), darkMetal);
-  cap.position.y = 0.1;
-  group.add(cap);
-  const palm = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.03, 0.012, 12), darkMetal);
-  palm.position.y = 0.0;
-  group.add(palm);
+  // screws round the head
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + 0.5;
+    const sc = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 0.002, 10), darkMetal);
+    sc.rotation.z = Math.PI / 2;
+    sc.rotation.y = -a;
+    sc.position.set(Math.cos(a) * 0.041, 0.03, Math.sin(a) * 0.041);
+    group.add(sc);
+  }
+  const eye = new THREE.Mesh(new THREE.TorusGeometry(0.007, 0.002, 8, 20), darkMetal);
+  eye.position.y = 0.129;
+  group.add(eye);
   const hinges: THREE.Object3D[] = [];
   const tips: THREE.Object3D[] = [];
-  const prongMat = new THREE.MeshStandardMaterial({ color: 0xc9cdd2, metalness: 1, roughness: 0.3 });
+  const prongMat = new THREE.MeshStandardMaterial({ color: 0xc9cdd2, metalness: 1, roughness: 0.28 });
   const rubber = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.9 });
   for (let i = 0; i < 3; i++) {
     const yaw = new THREE.Group();
     yaw.rotation.y = (i * Math.PI * 2) / 3;
     group.add(yaw);
+    // a bracket under the head that each finger hangs from
+    const bracket = new THREE.Mesh(new RoundedBoxGeometry(0.016, 0.014, 0.012, 3, 0.003), darkMetal);
+    bracket.position.set(0, -0.006, 0.03);
+    yaw.add(bracket);
     const hinge = new THREE.Group();
     hinge.position.set(0, -0.004, 0.03);
     yaw.add(hinge);
-    const upper = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.082, 0.006), prongMat);
+    // the finger: a flat bar with rounded ends, curved inward at the knuckle
+    const upper = new THREE.Mesh(new RoundedBoxGeometry(0.011, 0.088, 0.006, 3, 0.0025), prongMat);
     upper.position.y = -0.041;
     hinge.add(upper);
-    const knuckle = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.016, 8), darkMetal);
+    const knuckle = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.017, 16), darkMetal);
     knuckle.rotation.z = Math.PI / 2;
     hinge.add(knuckle);
+    const joint = new THREE.Mesh(new THREE.CylinderGeometry(0.0045, 0.0045, 0.014, 16), prongMat);
+    joint.rotation.z = Math.PI / 2;
+    joint.position.y = -0.08;
+    hinge.add(joint);
     const tip = new THREE.Group();
     tip.position.y = -0.08;
     tip.rotation.x = 0.6;
     hinge.add(tip);
-    const lower = new THREE.Mesh(new THREE.BoxGeometry(0.011, 0.062, 0.006), prongMat);
+    const lower = new THREE.Mesh(new RoundedBoxGeometry(0.0105, 0.064, 0.0058, 3, 0.0025), prongMat);
     lower.position.y = -0.031;
     tip.add(lower);
-    const pad = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.016, 0.01), rubber);
-    pad.position.y = -0.058;
+    const pad = new THREE.Mesh(new THREE.CapsuleGeometry(0.0055, 0.008, 6, 14), rubber);
+    pad.rotation.z = Math.PI / 2;
+    pad.position.set(0, -0.06, 0.001);
     tip.add(pad);
     hinges.push(hinge);
     tips.push(tip);
@@ -417,8 +438,8 @@ export function buildMachine(t: Theme, playable: boolean): MachineRig {
   const lower = box(W, F - 0.02, D, [sideMat, sideMat, deckMat, deckMat, front, bodyMat], 0, (F - 0.02) / 2, 0);
   // chrome corner trims soften the box like the extruded aluminium edges on real cabinets
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    const e = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, F, 10), chrome);
-    e.position.set(sx * W / 2, F / 2, sz * hz);
+    const e = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, F - 0.02, 20), chrome);
+    e.position.set(sx * W / 2, (F - 0.02) / 2, sz * hz);
     group.add(e);
   }
   lower.receiveShadow = true;
@@ -434,7 +455,7 @@ export function buildMachine(t: Theme, playable: boolean): MachineRig {
   group.add(kick);
   // casters
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    const w = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.02, 10), blackPlastic);
+    const w = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.02, 24), blackPlastic);
     w.rotation.z = Math.PI / 2;
     w.position.set(sx * (W / 2 - 0.06), -0.0, sz * (hz - 0.06));
     group.add(w);
@@ -491,22 +512,22 @@ export function buildMachine(t: Theme, playable: boolean): MachineRig {
   const stick = new THREE.Group();
   stick.position.set(-0.1, F + 0.02, hz + 0.08);
   group.add(stick);
-  const boot = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.026, 0.02, 12), blackPlastic);
+  const boot = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.026, 0.02, 32), blackPlastic);
   boot.position.y = 0.01;
   group.add(boot);
   boot.position.add(stick.position);
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.0055, 0.0055, 0.075, 8), chrome);
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.0055, 0.0055, 0.075, 16), chrome);
   shaft.position.y = 0.037;
   stick.add(shaft);
-  const ball = new THREE.Mesh(new THREE.SphereGeometry(0.019, 16, 12), new THREE.MeshPhysicalMaterial({ color: 0xe0242e, roughness: 0.15, clearcoat: 1 }));
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(0.019, 32, 24), new THREE.MeshPhysicalMaterial({ color: 0xe0242e, roughness: 0.15, clearcoat: 1 }));
   ball.position.y = 0.078;
   stick.add(ball);
   // button
-  const btnBase = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.036, 0.012, 20), blackPlastic);
+  const btnBase = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.036, 0.012, 40), blackPlastic);
   btnBase.position.set(0.1, F + 0.026, hz + 0.08);
   group.add(btnBase);
   const button = new THREE.Mesh(
-    new THREE.SphereGeometry(0.028, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2),
+    new THREE.SphereGeometry(0.028, 40, 16, 0, Math.PI * 2, 0, Math.PI / 2),
     new THREE.MeshPhysicalMaterial({ color: 0x3aa0ff, emissive: 0x1a5cff, emissiveIntensity: 0.6, roughness: 0.1, transparent: true, opacity: 0.92, clearcoat: 1 }),
   );
   button.position.set(0.1, F + 0.031, hz + 0.08);
@@ -532,7 +553,8 @@ export function buildMachine(t: Theme, playable: boolean): MachineRig {
   const G = CAB.glassTop - F;
   const gy = F + G / 2;
   const post = (x: number, z: number) => {
-    const p = box(0.03, G, 0.03, chrome, x, gy, z);
+    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, G, 24), chrome);
+    p.position.set(x, gy, z);
     group.add(p);
   };
   post(-W / 2 + 0.015, hz - 0.015);
@@ -555,7 +577,10 @@ export function buildMachine(t: Theme, playable: boolean): MachineRig {
     group.add(n);
   }
   // glass bottom rail
-  group.add(box(W, 0.03, 0.03, chrome, 0, F + 0.015, hz - 0.015));
+  const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, W - 0.02, 24), chrome);
+  rail.rotation.z = Math.PI / 2;
+  rail.position.set(0, F + 0.014, hz - 0.015);
+  group.add(rail);
   // back panel art
   const back = new THREE.Mesh(new THREE.PlaneGeometry(W - 0.03, G), new THREE.MeshStandardMaterial({ map: backArtTex(t), roughness: 0.7, emissive: 0xffffff, emissiveMap: null, emissiveIntensity: 0 }));
   back.position.set(0, gy, IN.z0 - 0.005);
@@ -612,7 +637,8 @@ export function buildMachine(t: Theme, playable: boolean): MachineRig {
   group.add(shelfWall);
 
   // ---- top: frame band, header, lit sign
-  const frameTop = box(W, 0.1, D, bodyMat, 0, CAB.glassTop + 0.05, 0);
+  const frameTop = new THREE.Mesh(new RoundedBoxGeometry(W, 0.1, D, 4, 0.01), bodyMat);
+  frameTop.position.set(0, CAB.glassTop + 0.05, 0);
   group.add(frameTop);
   const band = new THREE.Mesh(new THREE.PlaneGeometry(W - 0.02, 0.085), lit(bandTex(t), 1.1));
   band.position.set(0, CAB.glassTop + 0.05, hz + 0.002);
@@ -626,7 +652,8 @@ export function buildMachine(t: Theme, playable: boolean): MachineRig {
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.19), new THREE.MeshBasicMaterial({ map: topSignTex(t), transparent: true, color: 0xb8b8b8 }));
   sign.position.set(0.08, CAB.glassTop + 0.2, hz - 0.12);
   group.add(sign);
-  const signBack = box(0.66, 0.16, 0.05, darkMetal, 0.08, CAB.glassTop + 0.18, hz - 0.15);
+  const signBack = new THREE.Mesh(new RoundedBoxGeometry(0.7, 0.2, 0.05, 4, 0.015), darkMetal);
+  signBack.position.set(0.08, CAB.glassTop + 0.18, hz - 0.15);
   group.add(signBack);
   const badge = new THREE.Mesh(new THREE.CircleGeometry(0.075, 32), lit(badgeTex(t), 0.8));
   badge.position.set(-0.28, CAB.glassTop + 0.2, hz - 0.11);
@@ -649,7 +676,7 @@ export function buildMachine(t: Theme, playable: boolean): MachineRig {
 
   // chaser bulbs around the top sign
   const bulbs: THREE.MeshStandardMaterial[] = [];
-  const bulbGeo = new THREE.SphereGeometry(0.009, 8, 6);
+  const bulbGeo = new THREE.SphereGeometry(0.009, 14, 10);
   const bw = 0.7, bh = 0.2, by = CAB.glassTop + 0.18, bz = hz - 0.12;
   const per: [number, number][] = [];
   for (let i = 0; i <= 12; i++) per.push([-bw / 2 + (i / 12) * bw, bh / 2]);
@@ -693,17 +720,21 @@ export function buildMachine(t: Theme, playable: boolean): MachineRig {
 
   // ---- gantry: two rails along z, a beam across, a trolley and the cable
   const railY = GANTRY.y;
-  for (const sx of [-1, 1]) group.add(box(0.025, 0.025, D - 0.06, darkMetal, sx * (IN.x1 - 0.02), railY + 0.02, 0));
+  for (const sx of [-1, 1]) {
+    const r = new THREE.Mesh(new RoundedBoxGeometry(0.025, 0.025, D - 0.06, 3, 0.005), darkMetal);
+    r.position.set(sx * (IN.x1 - 0.02), railY + 0.02, 0);
+    group.add(r);
+  }
   const beam = new THREE.Group();
-  beam.add(box(W - 0.06, 0.022, 0.03, chrome, 0, 0, 0));
+  beam.add(new THREE.Mesh(new RoundedBoxGeometry(W - 0.06, 0.022, 0.03, 3, 0.005), chrome));
   beam.position.y = railY + 0.02;
   group.add(beam);
   const trolley = new THREE.Group();
-  const tb = box(0.07, 0.04, 0.06, darkMetal, 0, 0, 0);
+  const tb = new THREE.Mesh(new RoundedBoxGeometry(0.07, 0.04, 0.06, 3, 0.008), darkMetal);
   trolley.add(tb);
   trolley.position.y = railY;
   group.add(trolley);
-  const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.0018, 0.0018, 1, 6), new THREE.MeshStandardMaterial({ color: 0x9aa0a8, metalness: 0.9, roughness: 0.4 }));
+  const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.0018, 0.0018, 1, 10), new THREE.MeshStandardMaterial({ color: 0x9aa0a8, metalness: 0.9, roughness: 0.4 }));
   cable.castShadow = true;
   group.add(cable);
   const claw = makeClaw();

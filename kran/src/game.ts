@@ -2,7 +2,7 @@ import * as CANNON from "cannon-es";
 import * as THREE from "three";
 import { CAB, CHUTE, GANTRY, IN, PRICE } from "./dims.ts";
 import type { MachineRig } from "./machine.ts";
-import { ALL_KINDS, makeToy, plushMaterial, type ToyKind, type ToySpec } from "./toys.ts";
+import { ALL_KINDS, makeToy, plushMaterial, setToyDetail, type ToyKind, type ToySpec } from "./toys.ts";
 import { rng } from "./textures.ts";
 
 /**
@@ -103,6 +103,7 @@ export class ClawGame {
   private held: Held | null = null;
   private holdRoll = 1;
   private gripA = CLOSED_A;
+  private slipped = false;
   private settling = true;
   private blocked: (Toy | null)[] = [null, null, null];
   private dropReq = false;
@@ -130,11 +131,12 @@ export class ClawGame {
     w.defaultContactMaterial.frictionEquationRelaxation = 3;
 
     this.buildStatic();
-    this.palm = new CANNON.Body({ mass: 0, type: CANNON.Body.KINEMATIC, collisionFilterGroup: G_CLAW, collisionFilterMask: G_TOY });
+    // the claw touches every toy, the one it holds included: a held toy sits between the prongs, not through them
+    this.palm = new CANNON.Body({ mass: 0, type: CANNON.Body.KINEMATIC, collisionFilterGroup: G_CLAW, collisionFilterMask: G_TOY | G_HELD });
     this.palm.addShape(new CANNON.Sphere(0.042), new CANNON.Vec3(0, 0.04, 0));
     w.addBody(this.palm);
     for (let i = 0; i < 3; i++) {
-      const b = new CANNON.Body({ mass: 0, type: CANNON.Body.KINEMATIC, collisionFilterGroup: G_CLAW, collisionFilterMask: G_TOY });
+      const b = new CANNON.Body({ mass: 0, type: CANNON.Body.KINEMATIC, collisionFilterGroup: G_CLAW, collisionFilterMask: G_TOY | G_HELD });
       for (const p of PRONG_PTS) b.addShape(new CANNON.Sphere(PRONG_R), new CANNON.Vec3(p.x, p.y, p.z));
       w.addBody(b);
       this.prongs.push(b);
@@ -191,6 +193,8 @@ export class ClawGame {
       return "bear";
     };
     const N = 44;
+    // the toys you can win are modelled finer than the ones on the shelves and in the next machine
+    setToyDetail(1.25);
     let placed = 0;
     let layer = 0;
     while (placed < N) {
@@ -211,6 +215,7 @@ export class ClawGame {
       placed++;
       if (placed % 9 === 0) layer++;
     }
+    setToyDetail(1);
     // let the pile settle before anyone sees it
     for (let i = 0; i < 900; i++) this.world.step(DT);
     for (const t of this.toys) t.body.sleep();
@@ -274,7 +279,7 @@ export class ClawGame {
     // the hold strength once the claw is up: usually a bit weak, sometimes enough,
     // and a strong claw after the machine has taken a fair amount without a win
     const payout = this.spentSinceWin >= 200 && this.rand() < 0.6;
-    this.holdRoll = payout ? 2.4 : 0.7 + this.rand() * 0.95;
+    this.holdRoll = payout ? 2.4 : 0.62 + this.rand() * 0.8;
     this.events.push({ type: "start" });
   }
 
@@ -346,7 +351,7 @@ export class ClawGame {
           const res: (Toy | null)[] = [];
           let stuck = 0;
           for (let i = 0; i < 3; i++) {
-            let hit = this.prongHit(i, next, 0.006);
+            let hit = this.prongHit(i, next, 0.002);
             // a prong only stalls on a toy under the claw; plush off to the side gets shoved aside
             if (hit && this.axisDist(hit) > 0.07) {
               hit.body.wakeUp();
@@ -362,6 +367,7 @@ export class ClawGame {
         }
         if (this.phaseT > 1.05) {
           this.gripA = this.openA;
+          this.slipped = false;
           this.evaluateGrip();
           this.phase = "lift";
           this.phaseT = 0;
@@ -388,8 +394,11 @@ export class ClawGame {
         if (this.held) {
           this.setGripForce(this.held.pickForce + (hold - this.held.pickForce) * k);
         }
-        const weak = Math.max(0, 1 - this.holdRoll);
-        this.openA = this.gripA + weak * 0.22 * k + (this.held ? 0 : 0.3 * k);
+        // a weak claw loosens: the prongs drift open until the toy can slide out between them
+        const grip = this.held ? Math.min(1.2, this.held.quality * this.holdRoll) : 0;
+        // the toy's weight pushes weak prongs apart
+        const loosen = this.held ? Math.min(OPEN_A - this.gripA, Math.max(0, 1 - grip) * 1.0) : 0.3;
+        this.openA = this.gripA + loosen * k + (this.slipped ? 0.25 : 0);
         if (this.phaseT > 0.5) {
           const dx = GANTRY.homeX - this.tx, dz = GANTRY.homeZ - this.tz;
           const d = Math.hypot(dx, dz);
@@ -598,7 +607,9 @@ export class ClawGame {
     this.world.addConstraint(c);
     best.body.wakeUp();
     best.body.collisionFilterGroup = G_HELD;
-    best.body.collisionFilterMask = G_STATIC | G_TOY;
+    best.body.collisionFilterMask = G_STATIC | G_TOY | G_CLAW;
+    // held between three prongs it cannot spin freely like a toy on a string
+    best.body.angularDamping = 0.95;
     this.held = { toy: best, c, quality, pickForce, holdForce };
     this.events.push({ type: "grip", toy: best, quality });
   }
@@ -613,7 +624,7 @@ export class ClawGame {
     const a = new CANNON.Vec3(), b = new CANNON.Vec3();
     this.palm.pointToWorldFrame(h.c.pivotA, a);
     h.toy.body.pointToWorldFrame(h.c.pivotB, b);
-    if (a.distanceTo(b) > 0.035) {
+    if (a.distanceTo(b) > 0.045) {
       if ((globalThis as { KRAN_DEBUG?: boolean }).KRAN_DEBUG) console.log("slip", this.phase, this.phaseT.toFixed(2), a.distanceTo(b).toFixed(3), "L", this.L.toFixed(2), "f/w", ((this.held!.c.equations[1].maxForce / DT) / (this.held!.toy.spec.mass * 9.82)).toFixed(2));
       this.letGo(true);
     }
@@ -625,12 +636,14 @@ export class ClawGame {
     this.world.removeConstraint(h.c);
     h.toy.body.collisionFilterGroup = G_TOY;
     h.toy.body.collisionFilterMask = G_STATIC | G_TOY | G_CLAW | G_HELD;
+    h.toy.body.angularDamping = 0.8;
     h.toy.body.wakeUp();
     this.held = null;
     if (slip) {
       this.events.push({ type: "slip", toy: h.toy });
-      // the prongs spring open a bit when the load is gone
-      this.openA = Math.max(this.openA, 0.12);
+      // the prongs spring open when the load is gone
+      this.slipped = true;
+      this.openA = Math.max(this.openA, this.gripA + 0.2);
     }
   }
 
