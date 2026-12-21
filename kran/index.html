@@ -70,6 +70,12 @@
         <button id="broke-close" class="ghost">Просто подивитися</button>
       </section>
     </main>
+    <script>
+      // show start-up errors on the start screen (a phone has no console)
+      function kranErr(m) { var n = document.getElementById("load-note"); if (n) n.textContent = "Помилка: " + m; }
+      window.addEventListener("error", function (e) { kranErr(e.message || String(e.error)); });
+      window.addEventListener("unhandledrejection", function (e) { kranErr(String(e.reason)); });
+    </script>
     <script type="module" src="./src/main.ts"></script>
   </body>
 </html>
