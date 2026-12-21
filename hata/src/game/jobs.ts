@@ -52,6 +52,9 @@ const TRASH: Array<[model: string, name: string, x: number, y: number, z: number
   ["cardboard_box_01", "розмокла коробка", 11.6, 0.05, 1.8, 0.9],
 ];
 
+/** Model ids of the trash, for loading them early. */
+export const TRASH_MODELS = [...new Set(TRASH.map((t) => t[0]))];
+
 export class Jobs {
   trash: Trash[] = [];
   coins: Coin[] = [];

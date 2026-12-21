@@ -55,7 +55,7 @@ export function newSave(seed = 1): Save {
     run: newRun(seed),
     best: { houses: 0, stars: 0 },
     totalEarned: 0,
-    settings: { quality: "medium", sound: true, sensitivity: 1, showFps: false },
+    settings: { quality: "low", sound: true, sensitivity: 1, showFps: false },
   };
 }
 

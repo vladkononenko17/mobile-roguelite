@@ -4,14 +4,14 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { hdri, setAnisotropy } from "./assets";
+import { hdri, model, pbr, setAnisotropy, setLiteTextures } from "./assets";
 import { Audio, type Ground } from "./audio";
 import { Lawn } from "./clean/lawn";
 import type { CleanSurface } from "./clean/surface";
 import { DAY, PAY, PAY_PER_M2, TOOL_FOR, TOOLS, type PerkId, type ToolId, type WorkKind } from "./content";
 import { DishStation } from "./dishes";
 import { Jet, Particles } from "./fx";
-import { Jobs } from "./game/jobs";
+import { Jobs, TRASH_MODELS } from "./game/jobs";
 import { Hud, type TargetInfo } from "./hud";
 import { Input } from "./input";
 import { Player } from "./player";
@@ -27,8 +27,8 @@ import { Critters } from "./world/critters";
 import { mergeStatic } from "./world/merge";
 import { currentStage, matches, STAGE_DONE, STAGES, stageShare } from "./game/stages";
 import { WorldIndex, type Interactable } from "./world/index";
-import { buildKitchen, SINK } from "./world/kitchen";
-import { buildYard, DECK, DRIVE, isLawn, LADDER, LAWN_ZONES, PATH, placeProps, POOL } from "./world/yard";
+import { buildKitchen, KITCHEN_MODELS, SINK } from "./world/kitchen";
+import { buildYard, DECK, DRIVE, isLawn, LADDER, LAWN_ZONES, PATH, placeProps, POOL, propModels } from "./world/yard";
 
 /**
  * «Клін Клінич» — a first-person cleaning roguelite. You get a dirty house
@@ -53,7 +53,9 @@ function loadSave(): Save {
   }
 }
 const save = loadSave();
-if (!localStorage.getItem(SAVE_KEY)) save.settings.quality = "medium";
+// New players start on low graphics: the game loads faster (no normal and
+// roughness maps, see assets.ts) and they can start sooner. A saved choice stays.
+if (!localStorage.getItem(SAVE_KEY)) save.settings.quality = "low";
 // If the tab died during the first seconds of play last time (out of memory on a phone),
 // step the graphics down one notch before loading anything.
 let downgraded = false;
@@ -76,7 +78,11 @@ const QUALITY = {
   medium: { dpr: 1.5, minDpr: 0.9, shadow: 1536, ao: false, grass: 80, lod: 0.8 },
   high: { dpr: 2, minDpr: 1.1, shadow: 2048, ao: true, grass: 110, lod: 1 },
 };
-const Q = QUALITY[(params.get("q") as Save["settings"]["quality"]) ?? save.settings.quality];
+const QNAME = (params.get("q") as Save["settings"]["quality"]) ?? save.settings.quality;
+const Q = QUALITY[QNAME];
+// Low graphics loads only colour maps for surfaces and skips models' normal maps:
+// about 3.8 MB and ~100 files less before the game can start.
+setLiteTextures(QNAME === "low");
 
 // ── Renderer, scene, cameras ────────────────────────────────────────────────
 const view = document.getElementById("view")!;
@@ -280,8 +286,31 @@ function applySettings(): void {
   persist();
 }
 
+/**
+ * Every texture set and model the house needs. The builders below load them in
+ * stages (house, kitchen, yard, props, trash), each waiting for the one before;
+ * asking for all of them at once lets the phone download them side by side.
+ * Loads are cached, so the builders get the same promises. An id missing here
+ * just loads later, in its stage, as before.
+ */
+const PREFETCH_TEXTURES = [
+  "weathered_plank_siding", "painted_plaster_wall", "beige_wall_001", "square_tiles_03", "concrete_floor_02", "clay_roof_tiles_02",
+  "ceiling_interior", "laminate_floor_02", "floor_tiles_06", "herringbone_parquet", "blue_floor_tiles_01", "wood_floor_worn",
+  "granite_tile", "white_bricks", "grass_ground", "patterned_concrete_pavers", "overgrown_concrete_pavers", "asphalt_02",
+  "weathered_brown_planks", "bark_brown_02", "forest_leaves_02", "dirty_carpet",
+  "exterior_wall_cladding_02", "beige_wall_002", "grey_roof_tiles", "ceramic_roof_01",
+];
+function prefetch(): void {
+  const quiet = (p: Promise<unknown>) => { p.catch(() => { /* the builder that needs it reports the error */ }); };
+  for (const id of PREFETCH_TEXTURES) quiet(pbr(id));
+  for (const id of new Set([...KITCHEN_MODELS, ...propModels(), ...TRASH_MODELS])) quiet(model(id));
+}
+
 async function boot(): Promise<void> {
   showTitle(true);
+  prefetch();
+  const toolsP = new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}hata/models/tools.glb`);
+  toolsP.catch(() => { /* awaited below */ });
   const { env, background } = await hdri(renderer, SKY.id);
   scene.environment = env;
   scene.environmentIntensity = 0.7;
@@ -304,7 +333,7 @@ async function boot(): Promise<void> {
   scene.add(sun, sun.target, hemi);
   scene.add(roomLight);
 
-  const gltf = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}hata/models/tools.glb`);
+  const gltf = await toolsP;
   for (const name of ["washer", "mower", "blower", "detector", "rake", "net", "mop", "squeegee", "roller", "scraper", "rag", "sponge"]) {
     const o = gltf.scene.getObjectByName(name);
     if (o) {

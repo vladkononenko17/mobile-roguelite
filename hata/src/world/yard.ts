@@ -365,10 +365,10 @@ export async function buildYard(W: WorldIndex, style: HouseStyle, restore: Resto
 
 /** Furniture and garden props. Big ones block the player and the crosshair. */
 /** Props; the ones inside the house go into `interior` (hidden when you're far outside). */
-export async function placeProps(g: THREE.Object3D, W: WorldIndex, interior: THREE.Object3D = g): Promise<void> {
+type Prop = [id: string, x: number, y: number, z: number, rotY?: number, scale?: number, solid?: boolean];
+function propList(): Prop[] {
   const F = HOUSE.floorY;
-  type P = [id: string, x: number, y: number, z: number, rotY?: number, scale?: number, solid?: boolean];
-  const list: P[] = [
+  return [
     // living room
     ["Sofa_01", -4.6, F, 0.7, 0, 1.1, true],
     ["ArmChair_01", -1.6, F, 2.0, -Math.PI / 2 + 0.3, 1, true],
@@ -413,7 +413,14 @@ export async function placeProps(g: THREE.Object3D, W: WorldIndex, interior: THR
     ["grass_medium_02", -2.9, 0.05, 19.0, 1],
     ["grass_medium_01", 8.6, 0.05, 14.0],
   ];
-  await Promise.all(list.map(async ([id, x, y, z, rot = 0, s = 1, solid = false]) => {
+}
+
+/** Model ids of the props, for loading them early. */
+export const propModels = (): string[] => [...new Set(propList().map((p) => p[0]))];
+
+export async function placeProps(g: THREE.Object3D, W: WorldIndex, interior: THREE.Object3D = g): Promise<void> {
+  const F = HOUSE.floorY;
+  await Promise.all(propList().map(async ([id, x, y, z, rot = 0, s = 1, solid = false]) => {
     try {
       const o = await instance(id);
       o.position.set(x, y, z);

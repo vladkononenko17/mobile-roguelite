@@ -45,6 +45,9 @@ const DISH_GEO = {
   pan: () => lathe([[0, 0], [0.11, 0], [0.125, 0.008], [0.13, 0.05], [0.124, 0.052], [0.118, 0.012], [0, 0.008]]),
 };
 
+/** The models in the kitchen: the stove, then the small things on the counters. */
+export const KITCHEN_MODELS = ["electric_stove", "pot_enamel_01", "vintage_electric_kettle", "jug_01"] as const;
+
 export async function buildKitchen(g: THREE.Group, W: WorldIndex, restore: Restore): Promise<Dish[]> {
   const [woodB, counterB, splashB] = await Promise.all([
     pbrMaterial("wood_floor_worn", { scale: 0.7, color: 0xb8c4a8 }),
@@ -147,7 +150,7 @@ export async function buildKitchen(g: THREE.Group, W: WorldIndex, restore: Resto
   handle(WALL_X - 0.37, F + 1.52, 4.2, false);
 
   // ── Stove under the side window, fridge in the corner.
-  const stove = await instance("electric_stove");
+  const stove = await instance(KITCHEN_MODELS[0]);
   stove.position.set(WALL_X - 0.33, F, 2.35);
   stove.rotation.y = -Math.PI / 2;
   g.add(stove);
@@ -157,9 +160,15 @@ export async function buildKitchen(g: THREE.Group, W: WorldIndex, restore: Resto
   add(fridge);
   box(g, 0.01, 1.8, 0.008, 1.5 + 0.351, F + 0.95, 0.45, darkGap, { cast: false });
   handle(1.86, F + 1.2, 0.2, false);
-  for (const name of ["pot_enamel_01", "vintage_electric_kettle", "jug_01"] as const) {
+  // load the three side by side (they used to come one after another)
+  const small = KITCHEN_MODELS.slice(1).map((name) => {
+    const p = instance(name);
+    p.catch(() => { /* optional prop: skipped below */ });
+    return [name, p] as const;
+  });
+  for (const [name, p] of small) {
     try {
-      const o = await instance(name);
+      const o = await p;
       if (name === "pot_enamel_01") o.position.set(WALL_X - 0.3, F + 0.88, 2.2);
       if (name === "vintage_electric_kettle") o.position.set(WALL_X - 0.3, F + 0.9, 3.95);
       if (name === "jug_01") o.position.set(1.5, F + 0.9, WALL_Z - 0.25);
