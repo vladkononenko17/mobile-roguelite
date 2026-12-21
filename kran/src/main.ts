@@ -30,7 +30,23 @@ const persist = () => localStorage.setItem(SAVE_KEY, JSON.stringify(save));
 
 // ---------------------------------------------------------------- renderer and scene
 const view = $("#view");
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+// ?nogl runs everything except drawing: lets automated checks drive the game in browsers without WebGL
+const noGL = new URLSearchParams(location.search).has("nogl");
+function makeRenderer(): THREE.WebGLRenderer {
+  if (noGL) {
+    const el = document.createElement("canvas");
+    return {
+      domElement: el, shadowMap: { enabled: false, type: 0 }, outputColorSpace: "", toneMapping: 0, toneMappingExposure: 1,
+      setPixelRatio() {}, setSize() {}, render() {},
+    } as unknown as THREE.WebGLRenderer;
+  }
+  try {
+    return new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+  } catch (e) {
+    throw new Error("цей браузер не малює 3D (WebGL вимкнено). " + String(e));
+  }
+}
+const renderer = makeRenderer();
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -42,8 +58,10 @@ view.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x151514);
 scene.fog = new THREE.Fog(0x1b1a18, 7, 17);
-const pmrem = new THREE.PMREMGenerator(renderer);
-scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+if (!noGL) {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+}
 scene.environmentIntensity = 0.28;
 
 const camera = new THREE.PerspectiveCamera(55, 1, 0.03, 40);
