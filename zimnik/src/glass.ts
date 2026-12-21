@@ -9,7 +9,9 @@ import { clamp } from "./track.ts";
 export const GLASS = { y0: 1.09, z0: -0.99, w0: 0.7, y1: 1.482, z1: -0.548, w1: 0.6 };
 const LEN = Math.hypot(GLASS.y1 - GLASS.y0, GLASS.z1 - GLASS.z0), SPAN = 0.74, HIGH = 0.62;
 const PIVOTS = [{ x: -0.5, b: -0.012, r: 0.6 }, { x: 0.1, b: -0.012, r: 0.56 }] as const;
-const REST = 0.045, FAR = 1.72, STROKE = 0.72;
+const REST = 0.045, FAR = 1.72;
+/** Wiper switch: off, interval, slow, fast – seconds per stroke and rest between cycles. */
+export const WIPERS = [{ stroke: 0.72, rest: Infinity }, { stroke: 0.72, rest: 5 }, { stroke: 0.78, rest: 0.12 }, { stroke: 0.43, rest: 0 }] as const;
 
 export class Glass {
   readonly group = new THREE.Group();
@@ -21,6 +23,8 @@ export class Glass {
   private pane: THREE.ShaderMaterial;
   /** 0..1, how hard the rubber is working; the audio listens to it. */
   motion = 0; load = 0;
+  /** Index into WIPERS, and how hard it snows (1 is normal). */
+  mode = 1; snowfall = 1;
 
   constructor(noise: THREE.Texture) {
     const N = 2600, g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(N * 3), 3)); g.setAttribute("aS", new THREE.BufferAttribute(new Float32Array(N * 2), 2));
@@ -63,17 +67,17 @@ export class Glass {
   }
   reset() { this.fresh = true; this.phase = -1; this.pause = 2.5; this.angle = this.last = REST; }
   wipe() { if (this.phase < 0) this.phase = 0; }
-  splash(side: number, force: number) { this.debt += 90 * force; this.burst = side; if (force > 0.5) this.pause = Math.min(this.pause, 0.4); }
+  splash(side: number, force: number) { this.debt += 90 * force; this.burst = side; if (force > 0.5 && this.mode === 1) this.pause = Math.min(this.pause, 0.4); }
   private burst = 0;
 
   update(renderer: THREE.WebGLRenderer, dt: number, speed: number) {
     // --- wiper cycle: up and back, then a pause that depends on how much has settled ---
     this.last = this.angle;
-    if (this.phase < 0) { this.pause -= dt * (1 + speed * 0.03); if (this.pause <= 0) this.phase = 0; this.motion = 0; }
+    const w = WIPERS[this.mode]; if (this.phase < 0) { this.pause = Math.min(this.pause, w.rest === Infinity ? 1e9 : w.rest) - (w.rest === Infinity ? 0 : dt * (1 + speed * 0.03)); if (this.pause <= 0) this.phase = 0; this.motion = 0; }
     else {
-      this.phase += dt / STROKE; const t = this.phase < 1 ? this.phase : 2 - this.phase;
+      this.phase += dt / w.stroke; const t = this.phase < 1 ? this.phase : 2 - this.phase;
       this.angle = REST + (FAR - REST) * (0.5 - 0.5 * Math.cos(Math.PI * clamp(t, 0, 1))); this.motion = Math.sin(Math.PI * clamp(t, 0, 1));
-      if (this.phase >= 2) { this.phase = -1; this.pause = 5.5; this.angle = REST; }
+      if (this.phase >= 2) { this.phase = -1; this.pause = w.rest === Infinity ? 1e9 : w.rest; this.angle = REST; }
     }
     this.blades.forEach((b, i) => { b.rotation.z = Math.PI - (this.angle - i * 0.03 * this.motion); });
 
@@ -82,7 +86,7 @@ export class Glass {
     let n = 0; const put = (x: number, y: number, r: number, a: number) => { if (n < pos.count) { pos.setXYZ(n, x, y, 0); sz.setXY(n++, r, a); } };
     const swept = (x: number, y: number) => PIVOTS.some(p => { const d = Math.hypot(x - p.x, y - p.b); return d < p.r && d > p.r * 0.09 && Math.atan2(y - p.b, x - p.x) < FAR; });
     if (this.fresh) for (let i = 0; i < 5200 && n < pos.count; i++) { const x = (Math.random() * 2 - 1) * SPAN, y = Math.random() ** 0.8 * LEN; if (!swept(x, y) || Math.random() < 0.02) put(x, y, 1.3 + Math.random() ** 4 * 5, 0.4 + Math.random() * 0.6); }
-    this.debt += dt * (16 + Math.min(40, speed) * 1.5);
+    this.debt += dt * (26 + Math.min(40, speed) * 2.6) * this.snowfall;
     while (this.debt > 1 && n < pos.count) { this.debt--; const splash = this.burst && this.debt > 12; put(splash ? this.burst * Math.random() ** 0.6 * SPAN : (Math.random() * 2 - 1) * SPAN, Math.random() * LEN, splash ? 2 + Math.random() ** 3 * 13 : 1.4 + Math.random() ** 5 * 4.5, 0.35 + Math.random() * 0.65); }
     if (this.debt < 12) this.burst = 0;
     // Pushed snow collects where the blade turns round.
@@ -90,7 +94,7 @@ export class Glass {
     this.dots.geometry.setDrawRange(0, n); pos.needsUpdate = sz.needsUpdate = true;
     const sp = this.sweep.geometry.getAttribute("position") as THREE.BufferAttribute, moving = this.angle !== this.last; this.sweep.visible = moving;
     if (moving) PIVOTS.forEach((p, i) => { [this.last + Math.sign(this.last - this.angle) * 0.02, this.angle].forEach((a, j) => { sp.setXYZ(i * 4 + j * 2, p.x + Math.cos(a) * p.r * 0.09, p.b + Math.sin(a) * p.r * 0.09, 0); sp.setXYZ(i * 4 + j * 2 + 1, p.x + Math.cos(a) * p.r, p.b + Math.sin(a) * p.r, 0); }); }); sp.needsUpdate = true;
-    this.fade.visible = !this.fresh && Math.random() < dt * 1.3;
+    this.fade.visible = !this.fresh && Math.random() < dt * 0.8;
     const old = renderer.getRenderTarget(), auto = renderer.autoClear; renderer.autoClear = false; renderer.setRenderTarget(this.rt);
     if (this.fresh) { renderer.setClearColor(0, 1); renderer.clear(); this.fresh = false; }
     renderer.render(this.scene, this.cam); renderer.setRenderTarget(old); renderer.autoClear = auto;

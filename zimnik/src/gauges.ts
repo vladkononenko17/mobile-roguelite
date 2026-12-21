@@ -41,7 +41,7 @@ export class Cluster {
         g.beginPath(); g.moveTo(x + Math.sin(a) * r * 0.95, y - Math.cos(a) * r * 0.95); g.lineTo(x + Math.sin(a) * (r * 0.95 - len), y - Math.cos(a) * (r * 0.95 - len)); g.stroke();
         if (big) {
           const s = text(i / minor); if (!s) continue;
-          g.fillStyle = t >= red ? RED : HOT; g.font = `600 ${Math.round(r * (small ? 0.34 : 0.17))}px ${FONT}`; g.textAlign = "center"; g.textBaseline = "middle";
+          g.fillStyle = t >= red ? RED : HOT; g.font = `600 ${Math.round(r * (small ? 0.34 : s.length > 2 ? 0.135 : 0.17))}px ${FONT}`; g.textAlign = "center"; g.textBaseline = "middle";
           const q = r * (small ? 0.56 : 0.665); g.fillText(s, x + Math.sin(a) * q, y - Math.cos(a) * q);
         }
       }
@@ -111,7 +111,7 @@ export class Monitor {
 }
 
 /** Backlit legends of climate panel, switch row and radio keys. */
-export function legends(kind: "climate" | "switches" | "keys", w: number, h: number): THREE.Mesh {
+export function legends(kind: "climate" | "switches", w: number, h: number): THREE.Mesh {
   const W = 512, H = Math.round((W * h) / w), c = canvas(W, H), g = c.getContext("2d")!;
   g.fillStyle = "#020202"; g.fillRect(0, 0, W, H); g.strokeStyle = g.fillStyle = "#ff8126"; g.lineWidth = 3; g.textAlign = "center"; g.textBaseline = "middle";
   if (kind === "climate") {
@@ -119,13 +119,11 @@ export function legends(kind: "climate" | "switches" | "keys", w: number, h: num
     g.fillText("22.0", 196, H * 0.33); g.fillText("22.0", 318, H * 0.33); g.font = `500 ${H * 0.17}px ${FONT}`; g.fillText("AUTO", 256, H * 0.76);
     for (const x of [62, 450]) for (let i = 0; i < 11; i++) { const a = -2.2 + i * 0.44, r = H * 0.4; g.globalAlpha = 0.45 + i * 0.05; g.beginPath(); g.moveTo(x + Math.sin(a) * r, H / 2 - Math.cos(a) * r); g.lineTo(x + Math.sin(a) * r * 0.82, H / 2 - Math.cos(a) * r * 0.82); g.stroke(); } g.globalAlpha = 1;
     for (const x of [172, 212, 300, 340]) { g.beginPath(); g.moveTo(x - 9, H * 0.72); g.quadraticCurveTo(x, H * 0.64, x + 9, H * 0.72); g.moveTo(x - 9, H * 0.82); g.quadraticCurveTo(x, H * 0.74, x + 9, H * 0.82); g.stroke(); }
-  } else if (kind === "switches") {
+  } else {
     for (let i = 0; i < 6; i++) {
       const x = W * (i + 0.5) / 6, y = H * 0.5, q = H * 0.2; g.strokeStyle = i === 2 ? "#ff2a1a" : "#ff8126";
       g.beginPath(); if (i === 2) { g.moveTo(x, y - q); g.lineTo(x + q, y + q * 0.8); g.lineTo(x - q, y + q * 0.8); g.closePath(); } else if (i % 2) { g.rect(x - q, y - q * 0.6, q * 2, q * 1.2); g.moveTo(x - q * 0.4, y - q); g.lineTo(x - q * 0.4, y + q); } else { g.arc(x, y, q * 0.8, 0.6, 5.6); } g.stroke();
     }
-  } else {
-    g.font = `600 ${H * 0.09}px ${FONT}`; ["FM", "AM", "CD", "<", ">"].forEach((t, i) => { g.save(); g.translate(W / 2, H * (i + 0.5) / 5); g.scale(2.6, 1); g.fillText(t, 0, 0); g.restore(); });
   }
   return new THREE.Mesh(new THREE.PlaneGeometry(w, h), glowMaterial(texture(c), 0.9));
 }

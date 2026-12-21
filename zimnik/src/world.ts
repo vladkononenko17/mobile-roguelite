@@ -135,7 +135,7 @@ export class World {
     this.gate = new THREE.Mesh(mergeGeometries([cloth, p1, p2])!, this.solid("vQ.y<4.7?vec3(.3):vec3(mix(.03,.85,mod(floor(vQ.x*2.2)+floor(vQ.y*2.2),2.)))", false));
     this.gate.visible = false; this.scene.add(this.gate);
 
-    this.flakes = this.makeFlakes(light ? 900 : 2200);
+    this.flakes = this.makeFlakes(light ? 3000 : 7000);
     this.spray = new Spray(light ? 180 : 420);
     this.scene.add(this.flakes, this.spray.mesh);
   }
@@ -292,15 +292,16 @@ export class World {
     g.index = quad.index; g.setAttribute("position", quad.getAttribute("position")); g.setAttribute("aSeed", new THREE.InstancedBufferAttribute(a, 4)); g.instanceCount = n;
     const m = new THREE.Mesh(g, new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      uniforms: { ...lights, uShift: { value: new THREE.Vector3() }, uVel: { value: new THREE.Vector3() }, uBox: { value: new THREE.Vector3(34, 15, 44) }, uFwd: { value: new THREE.Vector3() } },
-      vertexShader: /* glsl */ `attribute vec4 aSeed; uniform vec3 uShift, uVel, uBox, uFwd; varying vec2 vQ; varying vec3 vC; ${GLSL_LIGHT}
-        void main(){ vQ=position.xy*2.; vec3 r=mod(aSeed.xyz*uBox-uShift+vec3(sin(uTime*.8+aSeed.w*40.),0.,cos(uTime*.6+aSeed.w*50.))*.35,uBox)-.5*uBox; r+=uFwd*13.; r.y+=3.;
+      uniforms: { ...lights, uShift: { value: new THREE.Vector3() }, uVel: { value: new THREE.Vector3() }, uBox: { value: new THREE.Vector3(34, 15, 44) }, uFwd: { value: new THREE.Vector3() }, uFall: { value: 1 } },
+      vertexShader: /* glsl */ `attribute vec4 aSeed; uniform vec3 uShift, uVel, uBox, uFwd; uniform float uFall; varying vec2 vQ; varying vec3 vC; ${GLSL_LIGHT}
+        void main(){ // Half of the flakes fill a smaller box, so there is always snow close to the glass.
+          float near=step(fract(aSeed.w*7.31),.5); vec3 box=uBox*(1.-.5*near); vQ=position.xy*2.; vec3 r=mod(aSeed.xyz*box-uShift+vec3(sin(uTime*.8+aSeed.w*40.),0.,cos(uTime*.6+aSeed.w*50.))*.35,box)-.5*box; r+=uFwd*mix(13.,7.5,near); r.y+=mix(3.,1.4,near);
           vec3 p=uEye+r; float d=length(r); vec3 trail=uVel*(1./48.);
           vec4 a=viewMatrix*vec4(p-trail*.5,1.), b=viewMatrix*vec4(p+trail*.5,1.);
-          float size=max(.008+.011*aSeed.w*aSeed.w,d*.0015); vec2 dir=b.xy-a.xy; float l=length(dir); dir = l>1e-5?dir/l:vec2(1.,0.);
+          float size=max(.009+.015*aSeed.w*aSeed.w,d*.0016)*(.9+.2*uFall); vec2 dir=b.xy-a.xy; float l=length(dir); dir = l>1e-5?dir/l:vec2(1.,0.);
           vec4 v=mix(a,b,position.x+.5); v.xy+=dir*position.x*size*2.+vec2(-dir.y,dir.x)*position.y*size*2.;
           float dim=size*2./(l+size*2.);
-          vC=(lampLight(p,vec3(0.,1.,0.),1.,1.)+headLight(p,normalize(uHeadPos-p),0.)*.5+AMBIENT)*(.25+.75*dim)*exp(-d*.02)*smoothstep(1.6,3.2,d)*1.5;
+          vC=(lampLight(p,vec3(0.,1.,0.),1.,1.)+headLight(p,normalize(uHeadPos-p),0.)*.5+AMBIENT)*(.25+.75*dim)*exp(-d*.02)*smoothstep(1.6,3.2,d)*1.9;
           gl_Position = v.z>-1.2 ? vec4(0.,0.,9.,1.) : projectionMatrix*v; }`,
       fragmentShader: "precision highp float; varying vec2 vQ; varying vec3 vC; void main(){ float r=dot(vQ,vQ); if(r>1.) discard; gl_FragColor=vec4(vC*(1.-r),1.); }",
     }));
@@ -336,6 +337,8 @@ export class World {
     u.uFwd.value.set(Math.sin(car.yaw), 0, -Math.cos(car.yaw));
     this.spray.update(car, this, dt);
   }
+  /** 0 is a clear night, 1 a steady snowfall, 2 a blizzard. */
+  setSnowfall(v: number) { const g = this.flakes.geometry as THREE.InstancedBufferGeometry; g.instanceCount = Math.round(g.getAttribute("aSeed").count * Math.min(1, v * 0.5)); (this.flakes.material as THREE.ShaderMaterial).uniforms.uFall.value = v; }
   poleDown(id: number, time: number, side: number) { this.fallen.set(id, { t: time, side }); }
 }
 

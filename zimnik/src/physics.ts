@@ -57,7 +57,7 @@ export class Car {
   advance(input: Input) {
     const h = STEP;
     this.time += h;
-    if (this.crashed) { this.crashAge += h; this.settleBody(h, 0, 0); this.rpm = approach(this.rpm, 0, 3, h); this.u *= 0.9; this.v *= 0.9; this.r *= 0.9; this.speed = Math.hypot(this.u, this.v); return; }
+    if (this.crashed) { this.crashAge += h; this.settleBody(h, 0, 0); this.rpm = approach(this.rpm, 800 + 25 * Math.sin(this.time * 9), 3, h); this.gas = approach(this.gas, 0, 8, h); this.brake = approach(this.brake, 0, 8, h); this.skid *= 0.97; this.bank *= 0.97; this.u *= 0.9; this.v *= 0.9; this.r *= 0.9; this.speed = Math.hypot(this.u, this.v); return; }
     const T = TUNE, spd = this.speed;
     let throttle = clamp(input.throttle, 0, 1), braking = clamp(input.brake, 0, 1);
 

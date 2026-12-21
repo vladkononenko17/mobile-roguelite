@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="uk">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
@@ -7,55 +7,57 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Зимник" />
-    <title>Зимник · ночное ралли</title>
+    <title>Зимник · нічне ралі</title>
     <link rel="manifest" href="%BASE_URL%zimnik/manifest.webmanifest" />
     <link rel="icon" href="%BASE_URL%zimnik/icon.svg" type="image/svg+xml" />
   </head>
   <body class="menu">
-    <canvas id="view" aria-label="Зимняя трасса, вид из салона"></canvas>
-    <div id="load">Готовлю трассу…</div>
+    <canvas id="view" aria-label="Зимова траса, вигляд із салону"></canvas>
+    <div id="load">Готую трасу…</div>
 
     <nav id="corner">
-      <button id="rec" title="Записать заезд · V"><i></i><span>Запись</span></button>
+      <button id="rec" title="Записати заїзд · V"><i></i><span>Запис</span></button>
       <button id="mute" title="Звук · M">Звук</button>
       <button id="menu" title="Пауза · Esc">Пауза</button>
-      <button id="full" title="Во весь экран · L">⛶</button>
+      <button id="full" title="На весь екран · L">⛶</button>
     </nav>
 
+    <button id="wipers" title="Двірники · E" hidden></button>
     <section id="intro">
       <p class="deg">−27°</p>
       <h1>Зимник</h1>
       <div class="modes" role="group" aria-label="Режим">
-        <button id="m-rally" aria-pressed="true"><b>Бесконечное ралли</b><small id="b-rally"></small></button>
+        <button id="m-rally" aria-pressed="true"><b>Нескінченне ралі</b><small id="b-rally"></small></button>
         <button id="m-sprint" aria-pressed="false"><b>Спринт · 2,5 км</b><small id="b-sprint"></small></button>
       </div>
-      <button id="go" class="primary">Поехали <kbd>W</kbd></button>
-      <div class="seed"><button id="copy" title="Скопировать ссылку на трассу"></button><button id="reroll">Новая трасса</button></div>
-      <p class="keys"><span><kbd>A</kbd> <kbd>D</kbd> руль</span><span><kbd>S</kbd> тормоз</span><span><kbd>Пробел</kbd> ручник</span><span><kbd>E</kbd> дворники</span><span>мышь: осмотреться</span></p>
+      <button id="go" class="primary">Поїхали <kbd>W</kbd></button>
+      <div class="seed"><button id="copy" title="Скопіювати посилання на трасу"></button><button id="reroll">Нова траса</button></div>
+      <p class="keys"><span><kbd>A</kbd> <kbd>D</kbd> кермо</span><span><kbd>S</kbd> гальмо</span><span><kbd>Пробіл</kbd> ручник</span><span><kbd>E</kbd> двірники</span><span>миша: роззирнутися</span></p>
     </section>
 
     <section id="hud" hidden>
       <div class="run"><b id="time">0:00.0</b><span id="dist">0 м</span><i class="bar"><i id="fill"></i></i></div>
       <div id="note"><span id="arrow">➜</span><div><b id="advice"></b><small id="ahead"></small></div></div>
       <div id="state"></div>
-      <div class="speed"><b id="kmh">0</b><span><em id="gear">1</em><small>км/ч</small></span></div>
+      <div class="speed"><b id="kmh">0</b><span><em id="gear">1</em><small>км/год</small></span></div>
     </section>
 
     <div id="touch" hidden>
-      <div class="left"><button data-k="left" aria-label="Влево">◀</button><button data-k="right" aria-label="Вправо">▶</button></div>
-      <div class="right"><button data-k="hand">Ручник</button><button data-k="brake">Тормоз</button><button data-k="gas" class="gas">Газ</button></div>
+      <div class="left"><button data-k="left" aria-label="Ліворуч">◀</button><button data-k="right" aria-label="Праворуч">▶</button></div>
+      <div class="right"><button data-k="hand">Ручник</button><button data-k="brake">Гальмо</button><button data-k="gas" class="gas">Газ</button></div>
     </div>
 
     <section id="panel" hidden role="dialog" aria-modal="true" aria-labelledby="p-title">
       <div class="box">
         <h2 id="p-title">Пауза</h2>
         <p id="p-text"></p>
-        <div class="row"><button id="resume" class="primary">Продолжить</button><button id="restart">На старт <kbd>R</kbd></button><button id="home">В меню</button></div>
-        <div class="tabs" role="tablist"><button data-tab="view" aria-pressed="true">Вид</button><button data-tab="drive" aria-pressed="false">Езда</button><button data-tab="sound" aria-pressed="false">Звук</button></div>
+        <div class="row"><button id="resume" class="primary">Продовжити</button><button id="restart">На старт <kbd>R</kbd></button><button id="home">У меню</button></div>
+        <div class="tabs" role="tablist"><button data-tab="view" aria-pressed="true">Вигляд</button><button data-tab="drive" aria-pressed="false">Їзда</button><button data-tab="sound" aria-pressed="false">Звук</button></div>
         <div id="settings"></div>
       </div>
     </section>
     <div id="toast" hidden></div>
+    <input id="emblem" type="file" accept="image/*" hidden />
     <input id="files" type="file" accept="audio/*" multiple hidden />
     <script type="module" src="./src/main.ts"></script>
   </body>

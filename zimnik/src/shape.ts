@@ -3,23 +3,28 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
-/** r, g, b, roughness, grain size (tiles per metre), grain depth, specular, kind (0 plain, 1 wood, 2 cloth, 3 knit, 4 knit with a star) */
+/** r, g, b, roughness, grain size (tiles per metre), grain depth, specular,
+ *  kind: 0 leather, 1 wood, 2 cloth, 3 moulded plastic, 4 brushed metal, 5 print, 6 grille */
 export type Look = [number, number, number, number, number, number, number, number];
 export const LOOKS = {
-  vinyl: [0.034, 0.035, 0.037, 0.55, 7, 0.5, 0.045, 0],
-  soft: [0.024, 0.025, 0.027, 0.62, 8, 0.6, 0.04, 0],
-  leather: [0.022, 0.022, 0.023, 0.42, 9, 0.35, 0.05, 0],
-  plastic: [0.018, 0.0185, 0.02, 0.36, 14, 0.12, 0.05, 0],
-  gloss: [0.008, 0.008, 0.009, 0.14, 1, 0, 0.06, 0],
-  rubber: [0.009, 0.009, 0.01, 0.7, 10, 0.1, 0.03, 0],
-  chrome: [0.03, 0.031, 0.033, 0.2, 1, 0, 0.62, 0],
-  satin: [0.09, 0.092, 0.095, 0.34, 20, 0.04, 0.35, 0],
-  wood: [0.085, 0.036, 0.016, 0.16, 1, 0, 0.07, 1],
-  cloth: [0.05, 0.05, 0.052, 0.95, 10, 0.4, 0.01, 2],
-  jacket: [0.03, 0.033, 0.04, 0.6, 5, 0.35, 0.03, 2],
-  knit: [0.05, 0.052, 0.058, 0.95, 1, 0, 0.01, 3],
-  star: [0.05, 0.052, 0.058, 0.95, 1, 0, 0.01, 4],
-  felt: [0.16, 0.15, 0.14, 0.95, 12, 0.6, 0.01, 2],
+  vinyl: [0.036, 0.037, 0.039, 0.56, 13, 0.55, 0.045, 0],
+  soft: [0.026, 0.027, 0.029, 0.6, 15, 0.6, 0.04, 0],
+  leather: [0.024, 0.024, 0.025, 0.42, 17, 0.5, 0.05, 0],
+  plastic: [0.021, 0.0215, 0.023, 0.4, 16, 0.3, 0.05, 3],
+  gloss: [0.007, 0.007, 0.008, 0.1, 1, 0, 0.06, 3],
+  rubber: [0.009, 0.009, 0.01, 0.75, 16, 0.2, 0.03, 3],
+  gap: [0.002, 0.002, 0.002, 0.95, 1, 0, 0.004, 3],
+  chrome: [0.035, 0.036, 0.038, 0.12, 1, 0, 0.72, 3],
+  satin: [0.1, 0.103, 0.107, 0.32, 9, 0.22, 0.4, 4],
+  wood: [0.085, 0.036, 0.016, 0.12, 1, 0, 0.07, 1],
+  cloth: [0.052, 0.052, 0.054, 0.95, 12, 0.5, 0.01, 2],
+  mat: [0.018, 0.018, 0.019, 0.95, 20, 0.8, 0.01, 2],
+  belt: [0.02, 0.02, 0.021, 0.7, 30, 0.6, 0.03, 2],
+  thread: [0.16, 0.16, 0.165, 0.8, 1, 0, 0.02, 3],
+  felt: [0.16, 0.15, 0.14, 0.95, 14, 0.7, 0.01, 2],
+  red: [0.25, 0.01, 0.008, 0.25, 1, 0, 0.06, 3],
+  print: [0.03, 0.03, 0.031, 0.45, 1, 0, 0.05, 5],
+  grille: [0.03, 0.03, 0.032, 0.5, 1, 0, 0.05, 6],
 } satisfies Record<string, Look>;
 export type LookName = keyof typeof LOOKS;
 
@@ -79,5 +84,5 @@ export function place(g: THREE.BufferGeometry, x: number, y: number, z: number, 
 export class Kit {
   private parts: THREE.BufferGeometry[] = [];
   add(g: THREE.BufferGeometry, look: LookName, m?: THREE.Matrix4) { const q = dress(g, look); if (m) q.applyMatrix4(m); this.parts.push(q); return this; }
-  mesh(mat: THREE.Material) { const g = mergeGeometries(this.parts)!; const m = new THREE.Mesh(g, mat); m.frustumCulled = false; return m; }
+  mesh(mat: THREE.Material) { const g = mergeGeometries(this.parts)!; const m = new THREE.Mesh(g, mat); m.frustumCulled = false; m.layers.enable(1); return m; }
 }

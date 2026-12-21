@@ -1,5 +1,6 @@
 // Frame pipeline: world -> motion blur -> cabin on top -> bloom -> lens (distortion, fringing, grain, grade).
 import * as THREE from "three";
+import { cabinUniforms } from "./cabin.ts";
 
 const VS = "varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }";
 class Pass {
@@ -11,10 +12,18 @@ export interface Optics { distortion: number; fringe: number; grain: number; blo
 
 export class Pipeline {
   private world!: THREE.WebGLRenderTarget; private main!: THREE.WebGLRenderTarget; private b: THREE.WebGLRenderTarget[] = [];
+  private cabinDepth!: THREE.WebGLRenderTarget; private ao!: THREE.WebGLRenderTarget; private ao2!: THREE.WebGLRenderTarget; private env!: THREE.WebGLRenderTarget; private env2!: THREE.WebGLRenderTarget; private shade: Pass; private smoothAo: Pass; private flat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false }); private deep = new THREE.PerspectiveCamera();
   private motion: Pass; private down: Pass; private up: Pass; private lens: Pass;
   private readonly light: boolean; w = 0; h = 0;
   constructor(light: boolean) {
-    this.light = light;
+    this.light = light; this.deep.layers.set(1); this.deep.matrixAutoUpdate = false;
+    // Contact shadows: how much of a small dome above each cabin surface is filled by its neighbours.
+    this.shade = new Pass(/* glsl */ `uniform highp sampler2D tD; uniform mat4 uInv; uniform vec4 uP; // uP: proj xx, yy, zz, zw
+      vec3 at(vec2 uv){ float z=texture2D(tD,uv).r*2.-1.; float d=uP.w/(z+uP.z); return vec3((uv*2.-1.)/uP.xy*d,-d); }
+      void main(){ vec3 p=at(vUv); if(-p.z>6.){ gl_FragColor=vec4(1.); return; } vec3 n=normalize(cross(dFdx(p),dFdy(p))); float occ=0., a=6.2832*fract(52.98*fract(dot(gl_FragCoord.xy,vec2(.0671,.00584))));
+        for(int i=0;i<${light ? 8 : 14};i++){ float k=(float(i)+.5)/${light ? "8." : "14."}; float R=mix(.008,.085,k*k); a+=2.39996; vec2 o=vec2(cos(a),sin(a))*R*uP.xy/(-p.z)*.5; vec3 d=at(vUv+o)-p; float l=length(d)+1e-4; occ+=max(0.,dot(n,d/l)-.12)*(1.-smoothstep(.05,.13,l)); }
+        gl_FragColor=vec4(vec3(clamp(1.-occ/${light ? "8." : "14."}*2.6,0.,1.)),1.); }`, { tD: { value: null }, uInv: { value: null }, uP: { value: new THREE.Vector4() } });
+    this.smoothAo = new Pass("uniform sampler2D tC; uniform vec2 uPx; void main(){ float s=0.; for(int y=0;y<4;y++) for(int x=0;x<4;x++) s+=texture2D(tC,vUv+(vec2(float(x),float(y))-1.5)*uPx).r; gl_FragColor=vec4(vec3(s/16.),1.); }", { tC: { value: null }, uPx: { value: new THREE.Vector2() } });
     this.motion = new Pass(/* glsl */ `uniform sampler2D tC, tD; uniform mat4 uInv, uPrev; uniform float uAmt; uniform vec2 uPx;
       void main(){ float z=texture2D(tD,vUv).r; vec4 p=uInv*vec4(vUv*2.-1.,z*2.-1.,1.); p/=p.w; vec4 q=uPrev*p; vec2 v=(vUv-(q.xy/q.w*.5+.5))*uAmt; if(q.w<=0.) v=vec2(0.);
         float l=length(v/uPx); v*=min(1.,90./max(l,1.)); vec3 c=texture2D(tC,vUv).rgb; if(l>1.){ float j=fract(52.98*fract(dot(gl_FragCoord.xy,vec2(.0671,.00584)))); float w=1.;
@@ -37,16 +46,26 @@ export class Pipeline {
   }
   size(w: number, h: number) {
     if (w === this.w && h === this.h) return; this.w = w; this.h = h;
-    for (const t of [this.world, this.main, ...this.b]) if (t) { t.depthTexture?.dispose(); t.dispose(); }
+    for (const t of [this.world, this.main, this.cabinDepth, this.ao, this.ao2, this.env, this.env2, ...this.b]) if (t) { t.depthTexture?.dispose(); t.dispose(); }
     const depth = new THREE.DepthTexture(w, h, THREE.UnsignedIntType);
     this.world = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthTexture: depth, samples: this.light ? 0 : 4 });
     this.main = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: this.light ? 2 : 4 });
+    const q = this.light ? 3 : 2, aw = Math.ceil(w / q), ah = Math.ceil(h / q), small = { depthBuffer: false };
+    this.cabinDepth = new THREE.WebGLRenderTarget(aw, ah, { depthTexture: new THREE.DepthTexture(aw, ah, THREE.UnsignedIntType), minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+    this.ao = new THREE.WebGLRenderTarget(aw, ah, small); this.ao2 = new THREE.WebGLRenderTarget(aw, ah, small);
+    this.env = new THREE.WebGLRenderTarget(256, 144, { ...small, type: THREE.HalfFloatType }); this.env2 = new THREE.WebGLRenderTarget(128, 72, { ...small, type: THREE.HalfFloatType });
     this.b = []; for (let i = 0, a = w, c = h; i < 5; i++) { a = Math.max(2, a >> 1); c = Math.max(2, c >> 1); this.b.push(new THREE.WebGLRenderTarget(a, c, { type: THREE.HalfFloatType, depthBuffer: false })); }
   }
   render(r: THREE.WebGLRenderer, world: THREE.Scene, wcam: THREE.PerspectiveCamera, cabin: THREE.Scene, ccam: THREE.PerspectiveCamera, prevVP: THREE.Matrix4, glow: THREE.Scene, glowDepth: { value: THREE.Texture | null }, o: Optics, time: number, out: THREE.WebGLRenderTarget | null = null) {
     r.setClearColor(0, 1); r.autoClear = true; r.setRenderTarget(this.world); r.render(world, wcam);
     const u = this.motion.mat.uniforms; u.tC.value = this.world.texture; u.tD.value = this.world.depthTexture; u.uInv.value.multiplyMatrices(wcam.projectionMatrix, wcam.matrixWorldInverse).invert(); u.uPrev.value.copy(prevVP); u.uAmt.value = o.blur ? 0.6 : 0; u.uPx.value.set(1 / this.w, 1 / this.h);
-    this.motion.run(r, this.main); r.autoClear = false; glowDepth.value = this.world.depthTexture; r.render(glow, wcam); r.clearDepth(); r.render(cabin, ccam);
+    this.motion.run(r, this.main); r.autoClear = false; glowDepth.value = this.world.depthTexture; r.render(glow, wcam);
+    // What the glossy parts reflect, and where the cabin shades itself.
+    const e = this.down.mat.uniforms; e.uCut.value = 0; e.tC.value = this.main.texture; e.uPx.value.set(1 / 512, 1 / 288); this.down.run(r, this.env); e.tC.value = this.env.texture; e.uPx.value.set(1 / 256, 1 / 144); this.down.run(r, this.env2);
+    const cp = ccam.projectionMatrix.elements; this.deep.projectionMatrix.copy(ccam.projectionMatrix); this.deep.projectionMatrixInverse.copy(ccam.projectionMatrixInverse); this.deep.matrixWorld.copy(ccam.matrixWorld); this.deep.matrixWorldInverse.copy(ccam.matrixWorldInverse); this.deep.matrixWorldAutoUpdate = false;
+    r.autoClear = true; cabin.overrideMaterial = this.flat; r.setRenderTarget(this.cabinDepth); r.render(cabin, this.deep); cabin.overrideMaterial = null; r.autoClear = false;
+    const s = this.shade.mat.uniforms; s.tD.value = this.cabinDepth.depthTexture; s.uP.value.set(cp[0], cp[5], cp[10], cp[14]); this.shade.run(r, this.ao); this.smoothAo.mat.uniforms.tC.value = this.ao.texture; this.smoothAo.mat.uniforms.uPx.value.set(1 / this.ao.width, 1 / this.ao.height); this.smoothAo.run(r, this.ao2);
+    cabinUniforms.uAo.value = this.ao2.texture; cabinUniforms.uEnv.value = this.env2.texture; cabinUniforms.uRes.value.set(this.w, this.h); cabinUniforms.uView.value.multiplyMatrices(ccam.projectionMatrix, ccam.matrixWorldInverse); r.setRenderTarget(this.main); r.clearDepth(); r.render(cabin, ccam);
     let src = this.main; for (let i = 0; i < this.b.length; i++) { const d = this.down.mat.uniforms; d.tC.value = src.texture; d.uPx.value.set(0.5 / src.width, 0.5 / src.height).multiplyScalar(1.6); d.uCut.value = i ? 0 : 0.55; this.down.run(r, this.b[i]); src = this.b[i]; }
     for (let i = this.b.length - 1; i > 0; i--) { const d = this.up.mat.uniforms; d.tC.value = this.b[i].texture; d.uPx.value.set(1 / this.b[i].width, 1 / this.b[i].height); this.up.run(r, this.b[i - 1]); }
     const f = this.lens.mat.uniforms; f.tC.value = this.main.texture; f.tB.value = this.b[0].texture; f.uK.value = o.distortion; f.uCa.value = o.fringe; f.uGrain.value = o.grain; f.uBloom.value = o.bloom; f.uTime.value = time % 10; f.uDim.value = o.dim; f.uAsp.value = this.w / this.h; f.uPx.value.set(1 / this.w, 1 / this.h);
