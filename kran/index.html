@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="uk">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#121314" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>Хапай! — автомат з іграшками</title>
+  </head>
+  <body>
+    <main id="shell" aria-label="Гра «Хапай!»">
+      <div id="view"></div>
+
+      <section id="hud" class="hidden" aria-label="Стан">
+        <div class="chip" id="wallet-chip" title="Гаманець"><span>💰</span><b id="wallet">0 ₴</b></div>
+        <div class="chip" id="credit-chip"><small>КРЕДИТ</small><b id="credit">0 ₴</b></div>
+        <div class="chip hidden" id="timer-chip"><small>ЧАС</small><b id="timer">30</b></div>
+        <button class="chip" id="prizes-btn" aria-label="Мої призи"><span>🧸</span><b id="wins">0</b></button>
+        <button class="icon" id="mute" aria-label="Звук">🔊</button>
+      </section>
+
+      <div id="toast" aria-live="polite"></div>
+
+      <section id="controls" class="hidden" aria-label="Керування">
+        <div id="joy" aria-label="Джойстик"><div id="knob"></div></div>
+        <div id="views">
+          <button data-view="left" aria-label="Глянути зліва">◀</button>
+          <button data-view="front" aria-label="Стати прямо" class="on">●</button>
+          <button data-view="right" aria-label="Глянути справа">▶</button>
+        </div>
+        <div id="right-pad">
+          <button id="coin" aria-label="Кинути монету"><i>10 ₴</i><small>монета</small></button>
+          <button id="drop" aria-label="Хапай">ХАП!</button>
+        </div>
+      </section>
+
+      <section id="start" class="screen">
+        <p class="eyebrow">СИМУЛЯТОР АВТОМАТА З ІГРАШКАМИ</p>
+        <h1>ХАПАЙ<span>!</span></h1>
+        <p class="lead">Підземний перехід, вечір. Біля стіни світиться автомат з іграшками. У кишені двісті гривень дрібними.</p>
+        <ul class="how">
+          <li><b>20 ₴</b> одна гра, автомат бере монети по 10 ₴</li>
+          <li><b>Джойстик</b> веде кран, <b>ХАП!</b> опускає лапу</li>
+          <li><b>◀ ▶</b> глянути збоку, щоб влучити по глибині; тягни по екрану, щоб роздивитися</li>
+          <li>Лапа тримає міцно внизу і слабшає нагорі, як у справжніх</li>
+        </ul>
+        <button id="go" class="big">Підійти до автомата</button>
+        <p class="hint" id="load-note">Завантаження…</p>
+      </section>
+
+      <section id="prize" class="screen hidden" aria-label="Виграш">
+        <p class="eyebrow">ВИГРАШ!</p>
+        <h2 id="prize-name">Ведмедик</h2>
+        <p class="lead" id="prize-note">Лежить у лотку внизу.</p>
+        <button id="take" class="big">Забрати з лотка</button>
+      </section>
+
+      <section id="shelf" class="screen hidden" aria-label="Мої призи">
+        <p class="eyebrow">МОЇ ПРИЗИ</p>
+        <div id="shelf-list"></div>
+        <p class="hint" id="shelf-stats"></p>
+        <button id="shelf-close" class="big">Назад до автомата</button>
+      </section>
+
+      <section id="broke" class="screen hidden" aria-label="Гроші скінчились">
+        <p class="eyebrow">ГАМАНЕЦЬ ПОРОЖНІЙ</p>
+        <p class="lead">Банкомат біля виходу. Зняти ще?</p>
+        <button id="atm" class="big">Зняти 100 ₴</button>
+        <button id="broke-close" class="ghost">Просто подивитися</button>
+      </section>
+    </main>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
