@@ -101,7 +101,7 @@ function hex(c: number): string {
 }
 
 function lit(t: THREE.Texture, k = 1.3): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ map: t, emissiveMap: t, emissive: 0xffffff, emissiveIntensity: k, roughness: 0.4 });
+  return new THREE.MeshStandardMaterial({ map: t, emissiveMap: t, emissive: 0xffffff, emissiveIntensity: k * 0.55, roughness: 0.4 });
 }
 
 /** Neon strip with a soft halo. */
@@ -403,7 +403,7 @@ export function makeClaw(): ClawRig {
 
 export function buildMachine(t: Theme, playable: boolean): MachineRig {
   const group = new THREE.Group();
-  const neon = new THREE.MeshStandardMaterial({ color: t.neon, emissive: t.neon, emissiveIntensity: 2.2, roughness: 0.3 });
+  const neon = new THREE.MeshStandardMaterial({ color: t.neon, emissive: t.neon, emissiveIntensity: 0.9, roughness: 0.3 });
   const neonMats = [neon];
   const bodyMat = new THREE.MeshStandardMaterial({ color: t.body, metalness: 0.35, roughness: 0.45 });
   const deckMat = new THREE.MeshStandardMaterial({ color: t.deck, metalness: 0.3, roughness: 0.5 });
@@ -413,7 +413,8 @@ export function buildMachine(t: Theme, playable: boolean): MachineRig {
   // ---- lower cabinet
   const front = new THREE.MeshStandardMaterial({ map: frontPanelTex(t), metalness: 0.3, roughness: 0.45, alphaTest: 0.5 });
   const sideMat = new THREE.MeshStandardMaterial({ map: sidePanelTex(t), metalness: 0.3, roughness: 0.45 });
-  const lower = box(W, F, D, [sideMat, sideMat, deckMat, deckMat, front, bodyMat], 0, F / 2, 0);
+  // the cabinet top stops 2 cm under the playfield floor: two coplanar faces z-fight and flicker
+  const lower = box(W, F - 0.02, D, [sideMat, sideMat, deckMat, deckMat, front, bodyMat], 0, (F - 0.02) / 2, 0);
   // chrome corner trims soften the box like the extruded aluminium edges on real cabinets
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
     const e = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, F, 10), chrome);
@@ -579,7 +580,7 @@ export function buildMachine(t: Theme, playable: boolean): MachineRig {
   fence2.position.set((CHUTE.x0 + CHUTE.x1) / 2, F + CHUTE.wallH / 2, CHUTE.z0);
   fence1.renderOrder = fence2.renderOrder = 9;
   group.add(fence1, fence2);
-  const rim = new THREE.MeshStandardMaterial({ color: t.neon, emissive: t.neon, emissiveIntensity: 1.2 });
+  const rim = new THREE.MeshStandardMaterial({ color: t.neon, emissive: t.neon, emissiveIntensity: 0.6 });
   const r1 = box(0.008, 0.008, IN.z1 - CHUTE.z0, rim, CHUTE.x1, F + CHUTE.wallH, (CHUTE.z0 + IN.z1) / 2);
   const r2 = box(CHUTE.x1 - CHUTE.x0, 0.008, 0.008, rim, (CHUTE.x0 + CHUTE.x1) / 2, F + CHUTE.wallH, CHUTE.z0);
   group.add(r1, r2);
@@ -620,9 +621,9 @@ export function buildMachine(t: Theme, playable: boolean): MachineRig {
   topBand.position.set(0, CAB.glassTop + 0.002, hz + 0.004);
   group.add(topBand);
   // white LED light box under the roof
-  const ledPanel = box(W - 0.1, 0.01, D - 0.2, new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 1.6 }), 0, CAB.glassTop - 0.012, 0);
+  const ledPanel = box(W - 0.1, 0.01, D - 0.2, new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.55 }), 0, CAB.glassTop - 0.012, 0);
   group.add(ledPanel);
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.19), new THREE.MeshBasicMaterial({ map: topSignTex(t), transparent: true, toneMapped: false }));
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.19), new THREE.MeshBasicMaterial({ map: topSignTex(t), transparent: true, color: 0xb8b8b8 }));
   sign.position.set(0.08, CAB.glassTop + 0.2, hz - 0.12);
   group.add(sign);
   const signBack = box(0.66, 0.16, 0.05, darkMetal, 0.08, CAB.glassTop + 0.18, hz - 0.15);
@@ -632,7 +633,7 @@ export function buildMachine(t: Theme, playable: boolean): MachineRig {
   group.add(badge);
 
   // LED strips along the inside top edges
-  const ledMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 3 });
+  const ledMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.7 });
   for (const sx of [-1, 1]) {
     const l = box(0.01, 0.01, D - 0.1, ledMat, sx * (IN.x1 - 0.01), CAB.glassTop - 0.02, 0);
     group.add(l);
@@ -641,7 +642,7 @@ export function buildMachine(t: Theme, playable: boolean): MachineRig {
   group.add(ledF);
 
   // glass glare: a faint diagonal streak so the front reads as glass
-  const glare = new THREE.Mesh(new THREE.PlaneGeometry(W - 0.04, CAB.glassTop - F), new THREE.MeshBasicMaterial({ map: glareTex(), transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+  const glare = new THREE.Mesh(new THREE.PlaneGeometry(W - 0.04, CAB.glassTop - F), new THREE.MeshBasicMaterial({ map: glareTex(), transparent: true, opacity: 0.07, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
   glare.position.set(0, F + (CAB.glassTop - F) / 2, IN.z1 + 0.014);
   glare.renderOrder = 11;
   group.add(glare);
@@ -664,21 +665,21 @@ export function buildMachine(t: Theme, playable: boolean): MachineRig {
   }
 
   // coloured light from the neon spills onto the floor in front
-  const floorGlow = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.1), new THREE.MeshBasicMaterial({ map: glowTex(), color: t.neon, transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending }));
+  const floorGlow = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.1), new THREE.MeshBasicMaterial({ map: glowTex(), color: t.neon, transparent: true, opacity: 0.08, depthWrite: false, blending: THREE.AdditiveBlending }));
   floorGlow.rotation.x = -Math.PI / 2;
   floorGlow.position.set(0, 0.003, hz + 0.35);
   group.add(floorGlow);
-  const spill = new THREE.PointLight(t.neon, 1.4, 2.2, 1.8);
+  const spill = new THREE.PointLight(t.neon, 0.35, 1.8, 1.8);
   spill.position.set(0, 0.35, hz + 0.25);
   group.add(spill);
 
   let interiorLight: THREE.SpotLight | null = null;
   if (playable) {
     // a soft front fill so the toys' faces are lit, not only their tops
-    const fill = new THREE.PointLight(0xfff4e8, 1.6, 1.4, 1.5);
+    const fill = new THREE.PointLight(0xfff4e8, 0.7, 1.4, 1.5);
     fill.position.set(0, CAB.glassTop - 0.08, IN.z1 - 0.05);
     group.add(fill);
-    interiorLight = new THREE.SpotLight(0xffffff, 4.5, 2.0, 0.95, 0.6, 1.2);
+    interiorLight = new THREE.SpotLight(0xffffff, 2.6, 2.0, 0.95, 0.6, 1.2);
     interiorLight.position.set(0, CAB.glassTop - 0.03, 0.12);
     interiorLight.target.position.set(0, F, 0.02);
     interiorLight.castShadow = true;
@@ -786,7 +787,7 @@ export function animateBulbs(bulbs: THREE.MeshStandardMaterial[], t: number, exc
     let on: number;
     if (excited) on = (run + i) % 3 === 0 ? 1 : 0.15;
     else on = ((run - i) % n + n) % n < 4 ? 1 : 0.25;
-    bulbs[i].emissiveIntensity = 0.3 + on * 2.6;
+    bulbs[i].emissiveIntensity = 0.15 + on * 0.9;
   }
 }
 

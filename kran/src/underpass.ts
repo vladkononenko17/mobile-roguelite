@@ -59,7 +59,7 @@ export function buildUnderpass(): Underpass {
   g.add(ceil);
 
   // fluorescent tubes: one of them flickers, as it always does
-  const tubeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xe9f2ff, emissiveIntensity: 2.4 });
+  const tubeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xe9f2ff, emissiveIntensity: 1.1 });
   const tubeBad = tubeMat.clone();
   const housing = new THREE.MeshStandardMaterial({ color: 0xb7b4ad, roughness: 0.6, metalness: 0.4 });
   const glow = glowTex();
@@ -76,7 +76,7 @@ export function buildUnderpass(): Underpass {
       tube.position.set(x, H - 0.065, 1.35 + dz);
       g.add(tube);
     }
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, color: 0xdfeaff, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending }));
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, color: 0xdfeaff, transparent: true, opacity: 0.12, depthWrite: false, blending: THREE.AdditiveBlending }));
     sp.scale.set(2.2, 0.6, 1);
     sp.position.set(x, H - 0.08, 1.35);
     g.add(sp);
@@ -136,7 +136,7 @@ export function buildUnderpass(): Underpass {
     g.add(m);
     return m;
   };
-  poster(0.6, 0.8, posterTex("РЕМОНТ ТЕЛЕФОНІВ", "заміна скла • акумулятори", "#1d5fd1", "→ 20 м"), -2.0, 1.55, ZB + 0.005);
+  poster(0.6, 0.8, posterTex("РЕМОНТ ТЕЛЕФОНІВ", "заміна скла • акумулятори", "#1d5fd1", "→ 20 м"), -2.9, 1.55, ZB + 0.005);
   poster(0.5, 0.7, posterTex("КОНЦЕРТ", "суботa • 19:00", "#c83a3a", "квитки в касі"), 2.3, 1.6, ZB + 0.005);
   poster(0.5, 0.7, posterTex("ЗДАМ КВАРТИРУ", "поруч з метро", "#ffffff", "тел. на відривних"), 3.0, 1.45, ZB + 0.005);
   poster(1.6, 0.3, signTex(512, 96, "#0f3f8c", "#ffffff", ["ВИХІД ДО ВУЛИЦІ ←"], { border: "#ffffff" }), -4.8, 2.45, ZB + 0.005);
@@ -175,7 +175,7 @@ export function buildUnderpass(): Underpass {
   const vf = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 1.2), new THREE.MeshStandardMaterial({ map: vendTex(), emissive: 0xffffff, emissiveMap: vendTex(), emissiveIntensity: 0.6 }));
   vf.position.set(-0.08, 1.15, 0.352);
   vend.add(vf);
-  vend.position.set(-1.05, 0, ZB + 0.38);
+  vend.position.set(-1.75, 0, ZB + 0.38);
   g.add(vend);
 
   // a bin and some litter
@@ -201,8 +201,8 @@ export function buildUnderpass(): Underpass {
       let on = 1;
       const ph = t % 9;
       if (ph > 7.2 && ph < 8.1) on = Math.sin(t * 60) > 0.2 ? 1 : 0.08;
-      tubeBad.emissiveIntensity = 2.4 * on;
-      bad.sprite.material.opacity = 0.35 * on;
+      tubeBad.emissiveIntensity = 1.1 * on;
+      bad.sprite.material.opacity = 0.12 * on;
       if (bad.light) bad.light.intensity = 1.5 * on;
     },
   };

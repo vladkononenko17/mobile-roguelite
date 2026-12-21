@@ -1,10 +1,6 @@
 import "./kran.css";
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
-import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
-import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
-import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { Sound } from "./audio.ts";
 import { CAB, COIN, PRICE } from "./dims.ts";
 import { ClawGame, shelfToys, staticPile, type Input, type Toy } from "./game.ts";
@@ -59,7 +55,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, DPR_STEPS[dprIdx])
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 // neutral tone mapping keeps the plush colours bright instead of washing them out
 renderer.toneMapping = THREE.NeutralToneMapping;
-renderer.toneMappingExposure = 1.0;
+renderer.toneMappingExposure = 0.9;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 view.appendChild(renderer.domElement);
@@ -75,17 +71,7 @@ scene.environmentIntensity = 0.28;
 
 const camera = new THREE.PerspectiveCamera(55, 1, 0.03, 40);
 
-// post: MSAA render target, a soft bloom on the neon and lamps, then tone mapping
-let composer: EffectComposer | null = null;
-let bloom: UnrealBloomPass | null = null;
-if (!noGL) {
-  const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
-  composer = new EffectComposer(renderer, rt);
-  composer.addPass(new RenderPass(scene, camera));
-  bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.5, 0.35, 1.0);
-  composer.addPass(bloom);
-  composer.addPass(new OutputPass());
-}
+// no post-processing: the canvas' own antialiasing and tone mapping draw straight to the screen
 const underpass = buildUnderpass();
 scene.add(underpass.group);
 
@@ -119,7 +105,7 @@ const dust = (() => {
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-  const m = new THREE.PointsMaterial({ color: 0xfff3dc, size: 0.006, transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending });
+  const m = new THREE.PointsMaterial({ color: 0xfff3dc, size: 0.004, transparent: true, opacity: 0.25, depthWrite: false, blending: THREE.AdditiveBlending });
   const p = new THREE.Points(g, m);
   scene.add(p);
   return p;
@@ -141,8 +127,10 @@ interface ViewDef { pos: THREE.Vector3; look: THREE.Vector3 }
 const VIEWS: Record<string, ViewDef> = {
   // standing in front: the whole glass box and the claw stay below the top bar
   front: { pos: new THREE.Vector3(0, 1.47, 1.3), look: new THREE.Vector3(0, 1.36, 0) },
-  left: { pos: new THREE.Vector3(-1.0, 1.5, 0.55), look: new THREE.Vector3(0.02, 1.26, 0.02) },
-  right: { pos: new THREE.Vector3(1.0, 1.5, 0.55), look: new THREE.Vector3(-0.02, 1.26, 0.02) },
+  // from the left you see the machine side-on, the best way to judge depth
+  left: { pos: new THREE.Vector3(-1.02, 1.45, 0.08), look: new THREE.Vector3(0.0, 1.17, 0.02) },
+  // the neighbouring machine stands on the right, so this one looks in at an angle
+  right: { pos: new THREE.Vector3(0.62, 1.48, 1.12), look: new THREE.Vector3(-0.06, 1.2, -0.02) },
 };
 let viewName = "front";
 const camPos = VIEWS.front.pos.clone();
@@ -150,19 +138,30 @@ const camLook = VIEWS.front.look.clone();
 let yaw = 0, pitch = 0;
 let yawT = 0, pitchT = 0;
 
+// zoom: 1×, 1.6×, 2.2×; when zoomed the eye follows the claw so you can study the toys under it
+const ZOOMS = [1, 1.6, 2.2];
+let zoomIdx = 0;
+let zoomNow = 1;
+function setZoom(on?: boolean | number): void {
+  if (typeof on === "number") zoomIdx = on;
+  else if (on === true) zoomIdx = 1;
+  else if (on === false) zoomIdx = 0;
+  else zoomIdx = (zoomIdx + 1) % ZOOMS.length;
+  const b = $("#zoom");
+  b.classList.toggle("on", zoomIdx > 0);
+  setText(b.querySelector("small")!, `${ZOOMS[zoomIdx]}×`);
+}
+
 function setView(name: string): void {
   if (!VIEWS[name]) return;
   viewName = name;
   yawT = pitchT = 0;
-  document.querySelectorAll<HTMLButtonElement>("#views button").forEach((b) => b.classList.toggle("on", b.dataset.view === name));
+  document.querySelectorAll<HTMLButtonElement>("#views button[data-view]").forEach((b) => b.classList.toggle("on", b.dataset.view === name));
 }
 
 function resize(): void {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h, false);
-  composer?.setPixelRatio(renderer.getPixelRatio());
-  composer?.setSize(w, h);
-  bloom?.resolution.set(w / 2, h / 2);
   camera.aspect = w / h;
   // keep the glass box in frame: about 54° across, up to 84° up and down on a tall phone
   const hfov = 54;
@@ -173,17 +172,26 @@ function resize(): void {
 window.addEventListener("resize", resize);
 resize();
 
+const lookTmp = new THREE.Vector3();
 function updateCamera(dt: number): void {
   const v = VIEWS[viewName];
   const k = 1 - Math.exp(-dt * 4);
+  zoomNow += (ZOOMS[zoomIdx] - zoomNow) * (1 - Math.exp(-dt * 6));
+  if (Math.abs(camera.zoom - zoomNow) > 1e-4) {
+    camera.zoom = zoomNow;
+    camera.updateProjectionMatrix();
+  }
+  // zoomed in: look at the pile under the claw
+  const z = THREE.MathUtils.clamp((zoomNow - 1) / 1.2, 0, 1);
+  const c = game.clawPos;
+  lookTmp.set(c.x * 0.85, CAB.floor + 0.12, c.z * 0.6);
+  lookTmp.lerp(v.look, 1 - z * 0.85);
   camPos.lerp(v.pos, k);
-  camLook.lerp(v.look, k);
+  camLook.lerp(lookTmp, k);
   yaw += (yawT - yaw) * (1 - Math.exp(-dt * 10));
   pitch += (pitchT - pitch) * (1 - Math.exp(-dt * 10));
-  // a little breathing so it feels like standing there
-  const t = performance.now() / 1000;
+  // no idle sway: any sub-pixel camera motion makes fine detail shimmer
   camera.position.copy(camPos);
-  camera.position.y += Math.sin(t * 1.3) * 0.004;
   const dir = camLook.clone().sub(camPos);
   dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
   const right = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0)).normalize();
@@ -261,6 +269,7 @@ window.addEventListener("keydown", (e) => {
   if (e.code === "KeyQ") setView(viewName === "right" ? "front" : "left");
   if (e.code === "KeyE") setView(viewName === "left" ? "front" : "right");
   if (e.code === "KeyF") setView("front");
+  if (e.code === "KeyZ") setZoom();
 });
 window.addEventListener("keyup", (e) => keys.delete(e.code));
 
@@ -311,10 +320,11 @@ function tapAt(x: number, y: number): void {
   if (ray.intersectObject(rig.coinSlot).length) throwCoin();
 }
 
-document.querySelectorAll<HTMLButtonElement>("#views button").forEach((b) => b.addEventListener("click", () => {
+document.querySelectorAll<HTMLButtonElement>("#views button[data-view]").forEach((b) => b.addEventListener("click", () => {
   sound.unlock();
   setView(b.dataset.view ?? "front");
 }));
+$("#zoom").addEventListener("click", () => { sound.unlock(); setZoom(); });
 ui.drop.addEventListener("click", () => { sound.unlock(); pressDrop(); });
 ui.coin.addEventListener("click", () => { sound.unlock(); throwCoin(); });
 $("#mute").addEventListener("click", () => {
@@ -490,6 +500,7 @@ goBtn.disabled = false;
 setText($("#load-note"), "Звук увімкнеться після першого дотику");
 goBtn.addEventListener("click", () => {
   sound.unlock();
+  qualityLocked = true;
   $("#start").classList.add("hidden");
   ui.hud.classList.remove("hidden");
   ui.controls.classList.remove("hidden");
@@ -499,20 +510,27 @@ goBtn.addEventListener("click", () => {
 
 // ---------------------------------------------------------------- adaptive quality
 let perfT = 0, perfN = 0, perfSum = 0;
+let fpsAvg = 0;
+let perfChecks = 0;
+/** Measures the frame rate while the start screen is up (the scene already renders behind it) and
+ *  lowers the resolution there if needed; once the player walks up to the machine it never changes,
+ *  so the picture does not jump between sharpness levels during play. */
+let qualityLocked = false;
 function adaptQuality(dt: number): void {
-  if (noGL || $("#start").offsetParent !== null) return;
+  if (noGL) return;
   perfT += dt;
   perfN++;
   perfSum += dt;
-  if (perfT < 2.5) return;
+  if (perfT < 1.2) return;
   const avg = perfSum / perfN;
+  fpsAvg = 1 / avg;
   perfT = perfN = perfSum = 0;
+  if (qualityLocked || perfChecks >= 4) return;
+  perfChecks++;
   if (avg > 1 / 45 && dprIdx < DPR_STEPS.length - 1) {
-    dprIdx++;
+    dprIdx = Math.min(DPR_STEPS.length - 1, dprIdx + (avg > 1 / 25 ? 2 : 1));
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, DPR_STEPS[dprIdx]));
     resize();
-  } else if (avg > 1 / 40 && bloom && bloom.enabled) {
-    bloom.enabled = false;
   }
 }
 
@@ -521,7 +539,8 @@ let last = performance.now();
 let hudT = 0;
 let lastSec = -1;
 function frame(now: number): void {
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const rawDt = (now - last) / 1000;
+  const dt = Math.min(0.05, rawDt);
   last = now;
   readInput();
   game.update(dt, input);
@@ -539,9 +558,9 @@ function frame(now: number): void {
   buttonDip = Math.max(0, buttonDip - dt);
   rig.button.position.y = CAB.floor + 0.031 - (buttonDip > 0 ? 0.006 : 0);
   // neon breathes; brighter during a game
-  const pulse = 1.9 + Math.sin(now / 380) * 0.35 + (game.phase === "idle" ? 0 : 0.4);
+  const pulse = 0.85 + Math.sin(now / 900) * 0.08 + (game.phase === "idle" ? 0 : 0.15);
   for (const m of rig.neonMats) m.emissiveIntensity = pulse;
-  for (const m of neighbour.neonMats) m.emissiveIntensity = 1.9 + Math.sin(now / 520 + 1) * 0.5;
+  for (const m of neighbour.neonMats) m.emissiveIntensity = 0.8 + Math.sin(now / 1100 + 1) * 0.06;
   animateBulbs(rig.bulbs, now / 1000, pendingPrize !== null || prizeDelay > 0);
   animateBulbs(neighbour.bulbs, now / 1000 + 3.3, false);
   updateDust(dt, now / 1000);
@@ -568,12 +587,11 @@ function frame(now: number): void {
     hudT = 0.1;
     refreshHud();
   }
-  if (composer) composer.render(dt);
-  else renderer.render(scene, camera);
-  adaptQuality(dt);
+  renderer.render(scene, camera);
+  adaptQuality(Math.min(rawDt, 0.5));
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
 // test hooks for automated checks
-(window as unknown as { kran: unknown }).kran = { game, save, setView, camera };
+(window as unknown as { kran: unknown }).kran = { game, save, setView, setZoom, camera, fps: () => fpsAvg, pr: () => renderer.getPixelRatio() + "/" + perfChecks };
