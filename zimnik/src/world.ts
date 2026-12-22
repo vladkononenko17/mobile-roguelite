@@ -3,6 +3,8 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { COOL, GLSL_LIGHT, LAMPS, WARM, lights, noiseTexture } from "./light.ts";
 import { Forest } from "./trees.ts";
+import { Steppe } from "./steppe.ts";
+import type { Autumn } from "./autumn.ts";
 import { SPRINT_LENGTH, clamp, step01, type Lamp, type Track } from "./track.ts";
 import type { Car } from "./physics.ts";
 
@@ -40,10 +42,12 @@ export class World {
   private flakeShift = new THREE.Vector3();
   private lastEye = new THREE.Vector3();
   private lampState: { lamp: Lamp; pos: THREE.Vector3; col: THREE.Color; level: number }[] = [];
-  private readonly light: boolean;
+  private readonly light: boolean; private readonly renderer: THREE.WebGLRenderer; private sky: THREE.Mesh;
+  /** The autumn scenery is only built when that route is first opened. */
+  steppe: Steppe | null = null; autumn = false;
 
   constructor(renderer: THREE.WebGLRenderer, light: boolean) {
-    this.light = light;
+    this.light = light; this.renderer = renderer;
     this.snow = new THREE.ShaderMaterial({
       uniforms: { ...lights, uNoise: { value: this.noise } },
       vertexShader: /* glsl */ `
@@ -86,7 +90,7 @@ export class World {
       vertexShader: "varying vec3 vD; void main(){ vD=position; vec4 p=projectionMatrix*mat4(mat3(viewMatrix))*vec4(position,1.); gl_Position=p.xyww; }",
       fragmentShader: `precision highp float; ${GLSL_LIGHT} varying vec3 vD; void main(){ vec3 d=normalize(vD); gl_FragColor=vec4(haze(uEye,d,260.)*mix(1.,.72,smoothstep(0.,.5,d.y)),1.); }`,
     }));
-    sky.frustumCulled = false; sky.renderOrder = -10; this.scene.add(sky);
+    sky.frustumCulled = false; sky.renderOrder = -10; this.scene.add(sky); this.sky = sky;
 
     this.forest = new Forest(renderer, light);
     this.scene.add(this.forest.group);
@@ -153,7 +157,9 @@ export class World {
     this.track = track;
     for (const t of this.tiles) { t.mesh.visible = false; this.free.push(t); }
     this.tiles = []; this.fallen.clear(); this.knocked.clear(); this.spray.clear();
-    this.forest.reset(track);
+    this.autumn = track.mode === "autumn"; this.sky.visible = this.forest.group.visible = this.flakes.visible = !this.autumn; if (this.steppe) this.steppe.group.visible = this.autumn;
+    if (this.autumn) { if (!this.steppe) { this.steppe = new Steppe(this.renderer, this.light, this.noise); this.scene.add(this.steppe.group); } this.steppe.reset(track as Autumn); }
+    else { lights.uDay.value = 0; lights.uFog.value = 0.0155; lights.uShadowOn.value = 0; lights.uSunCol.value.set(0, 0, 0); this.forest.reset(track); }
   }
 
   // --- terrain ---
@@ -222,8 +228,9 @@ export class World {
     const tips: (THREE.Vector3 | null)[] = [];
     for (let i = 0; i < 9; i++) {
       const id = mid - 2 + i;
-      if (id < 0) { this.poles.setMatrixAt(i, m.makeScale(0, 0, 0)); this.bulbs.setMatrixAt(i, m); tips.push(null); continue; }
-      const l = T.lamp(id), down = this.fallen.get(id), lean = down ? Math.min(1.45, 0.05 + 2.1 * (time - down.t) ** 2) : ((id * 37) % 11 - 5) * 0.004;
+      const lamp = id < 0 ? null : T.lamp(id);
+      if (!lamp || lamp.hidden) { this.poles.setMatrixAt(i, m.makeScale(0, 0, 0)); this.bulbs.setMatrixAt(i, m); tips.push(null); continue; }
+      const l = lamp, down = this.fallen.get(id), lean = down ? Math.min(1.45, 0.05 + 2.1 * (time - down.t) ** 2) : ((id * 37) % 11 - 5) * 0.004;
       p.set(l.x - this.ox, T.ground(l.s, l.x - T.x(l.s)) - this.oh - 0.3, -(l.s - this.os));
       e.set(down ? -lean * 0.8 : 0, l.side > 0 ? 0 : Math.PI, down ? -lean * 0.6 : lean);
       m.compose(p, q.setFromEuler(e), one); this.poles.setMatrixAt(i, m); this.bulbs.setMatrixAt(i, m);
@@ -248,6 +255,7 @@ export class World {
     // The shader sees the lamps that matter: the nearest ones, mostly ahead.
     const rank = (q: Lamp) => { const d = q.s - s; return d < 0 ? -d * 2.4 : d; };
     const pick = [...this.lampState].sort((a, b) => rank(a.lamp) - rank(b.lamp)).slice(0, LAMPS);
+    lights.uLampOn.value = !this.autumn || pick.length ? 1 : 0;
     for (let i = 0; i < LAMPS; i++) {
       const g = pick[i], v = lights.uLampCol.value[i];
       if (!g) { lights.uLampPos.value[i].set(0, -999, 0); v.set(0, 0, 0); continue; }
@@ -258,7 +266,7 @@ export class World {
   }
   /** Rough light level and colour at a point, for things lit on the CPU side. */
   sample(p: THREE.Vector3, out: THREE.Color) {
-    out.setRGB(0.004, 0.005, 0.007);
+    out.setRGB(0.004, 0.005, 0.007); if (this.autumn) { const a = lights.uSkyTop.value, b = lights.uSkyLow.value, d = lights.uAfter.value; out.r += a.x * 0.5 + b.x * 0.62 + d.x * 0.16; out.g += a.y * 0.5 + b.y * 0.62 + d.y * 0.16; out.b += a.z * 0.5 + b.z * 0.62 + d.z * 0.16; }
     for (let i = 0; i < LAMPS; i++) {
       const c = lights.uLampCol.value[i], d2 = lights.uLampPos.value[i].distanceToSquared(p) + 3;
       out.r += c.x / d2; out.g += c.y / d2; out.b += c.z / d2;
@@ -312,10 +320,10 @@ export class World {
   update(car: Car, eye: THREE.Vector3, eyeS: number, dt: number, time: number, budget = 1) {
     const ox = Math.round(car.x / 16) * 16, os = Math.round(car.s / 32) * 32, oh = Math.round(this.track.height(car.s) / 8) * 8;
     const moved = new THREE.Vector3(ox - this.ox, oh - this.oh, -(os - this.os));
-    this.ox = ox; this.os = os; this.oh = oh; this.lastEye.sub(moved); this.spray.shift(moved);
-    this.stream(car.s, budget);
+    this.ox = ox; this.os = os; this.oh = oh; this.lastEye.sub(moved); this.spray.shift(moved); this.steppe?.shiftOrigin(moved);
+    if (!this.autumn) this.stream(car.s, budget);
     for (const t of this.tiles) t.mesh.position.set(this.track.x(t.at * ROW) - ox, this.track.height(t.at * ROW) - oh, -(t.at * ROW - os));
-    this.forest.update(car.s, ox, os, oh);
+    if (!this.autumn) this.forest.update(car.s, ox, os, oh);
     this.updateLamps(car.s, time);
     this.updateMarkers(car, time);
     if (this.track.mode === "sprint") {
@@ -326,6 +334,7 @@ export class World {
 
     const e = new THREE.Vector3(eye.x - ox, eye.y - oh, -(eyeS - os));
     lights.uEye.value.copy(e); lights.uTime.value = time % 1000;
+    if (this.autumn) this.steppe!.update(car, e, ox, os, oh, dt, time, budget);
     const step = e.clone().sub(this.lastEye); if (step.length() > 6) step.set(0, 0, 0);
     this.lastEye.copy(e);
     const wind = new THREE.Vector3(-0.9 + 0.5 * Math.sin(time * 0.21), -1.15, 0.5), u = (this.flakes.material as THREE.ShaderMaterial).uniforms;
@@ -337,6 +346,8 @@ export class World {
     u.uFwd.value.set(Math.sin(car.yaw), 0, -Math.cos(car.yaw));
     this.spray.update(car, this, dt);
   }
+  /** The sun's shadow map, drawn before the frame. */
+  shade(car: Car) { if (this.autumn) this.steppe!.shade(this.renderer, this.scene, car, this.ox, this.os, this.oh); }
   /** 0 is a clear night, 1 a steady snowfall, 2 a blizzard. */
   setSnowfall(v: number) { const g = this.flakes.geometry as THREE.InstancedBufferGeometry; g.instanceCount = Math.round(g.getAttribute("aSeed").count * Math.min(1, v * 0.5)); (this.flakes.material as THREE.ShaderMaterial).uniforms.uFall.value = v; }
   poleDown(id: number, time: number, side: number) { this.fallen.set(id, { t: time, side }); }
@@ -347,7 +358,7 @@ class Spray {
   readonly mesh: THREE.Mesh;
   private p: Float32Array; private v: Float32Array; private life: Float32Array; private head = 0; private debt = 0;
   private aPos: THREE.InstancedBufferAttribute; private aVel: THREE.InstancedBufferAttribute;
-  private readonly n: number;
+  private readonly n: number; private tone = { value: new THREE.Vector3(1, 1, 1) };
   constructor(n: number) {
     this.n = n;
     this.p = new Float32Array(n * 3); this.v = new Float32Array(n * 3); this.life = new Float32Array(n);
@@ -357,11 +368,11 @@ class Spray {
     this.aVel = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4).setUsage(THREE.DynamicDrawUsage);
     g.setAttribute("aPos", this.aPos); g.setAttribute("aVel", this.aVel);
     this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, uniforms: lights,
-      vertexShader: /* glsl */ `attribute vec4 aPos, aVel; varying vec2 vQ; varying vec4 vC; ${GLSL_LIGHT}
+      transparent: true, depthWrite: false, uniforms: { ...lights, uTone: this.tone },
+      vertexShader: /* glsl */ `attribute vec4 aPos, aVel; uniform vec3 uTone; varying vec2 vQ; varying vec4 vC; ${GLSL_LIGHT}
         void main(){ vQ=position.xy*2.; vec3 p=aPos.xyz; vec4 a=viewMatrix*vec4(p,1.), b=viewMatrix*vec4(p-aVel.xyz*.018,1.); float size=aVel.w; vec2 dir=b.xy-a.xy; float l=length(dir); dir=l>1e-5?dir/l:vec2(1.,0.);
           vec4 v=mix(a,b,position.x+.5); v.xy+=dir*position.x*size*2.+vec2(-dir.y,dir.x)*position.y*size*2.; float d=-a.z;
-          vC=vec4((lampLight(p,vec3(0.,1.,0.),1.,1.)+headLight(p,normalize(uHeadPos-p),.2)*.35+AMBIENT*3.)*.95, aPos.w*smoothstep(.75,1.6,d)*size*2.2/(l*.4+size*2.));
+          vC=vec4((lampLight(p,vec3(0.,1.,0.),1.,1.)+headLight(p,normalize(uHeadPos-p),.2)*.35+AMBIENT*3.)*.95*uTone, aPos.w*smoothstep(.75,1.6,d)*size*2.2/(l*.4+size*2.));
           gl_Position = aPos.w<=0.||v.z>-.5 ? vec4(0.,0.,9.,1.) : projectionMatrix*v; }`,
       fragmentShader: "precision highp float; varying vec2 vQ; varying vec4 vC; void main(){ float r=dot(vQ,vQ); if(r>1.) discard; gl_FragColor=vec4(vC.rgb,min(1.,vC.a)*pow(1.-r,1.4)); }",
     }));
@@ -372,8 +383,10 @@ class Spray {
   update(car: Car, world: World, dt: number) {
     const fx = Math.sin(car.yaw), fz = -Math.cos(car.yaw), rx = Math.cos(car.yaw), rz = Math.sin(car.yaw);
     const T = world.track, floor = T.ground(car.s, car.x - T.x(car.s)) - world.oh;
+    // Snow, or dust and mud, or water from a puddle.
+    if (world.autumn) { const a = T as Autumn, wet = Math.max(...car.wheels.map(w => a.puddle(car.s + w.z, car.x - T.x(car.s) + w.x))); this.tone.value.lerp(new THREE.Vector3(...(wet > 0.4 ? [0.5, 0.47, 0.42] : [0.33, 0.25, 0.16])), 0.2); } else this.tone.value.set(1, 1, 1);
     for (const w of car.wheels) {
-      const deep = w.deep * step01(2, 11, car.speed), power = clamp(w.skid * 0.75 + deep * 0.9, 0, 1.4) * (w.z > 0 ? 1.15 : 0.8);
+      const deep = w.deep * step01(2, 11, car.speed), power = clamp(w.skid * (world.autumn ? 0.75 * Math.min(1, w.deep * 3) : 0.75) + deep * 0.9, 0, 1.4) * (w.z > 0 ? 1.15 : 0.8);
       this.debt += power * dt * (this.n * 1.25);
       while (this.debt > 1) {
         this.debt--;

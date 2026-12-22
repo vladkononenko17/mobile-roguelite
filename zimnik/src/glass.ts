@@ -25,6 +25,8 @@ export class Glass {
   motion = 0; load = 0;
   /** Index into WIPERS, and how hard it snows (1 is normal). */
   mode = 1; snowfall = 1;
+  /** What lands on the glass: white snow or thin mud. */
+  readonly tint = { value: new THREE.Vector3(1, 1, 1) };
 
   constructor(noise: THREE.Texture) {
     const N = 2600, g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(N * 3), 3)); g.setAttribute("aS", new THREE.BufferAttribute(new Float32Array(N * 2), 2));
@@ -43,13 +45,13 @@ export class Glass {
     pg.setAttribute("position", new THREE.Float32BufferAttribute(P, 3)); pg.setAttribute("uv", new THREE.Float32BufferAttribute(U, 2)); pg.setIndex(I);
     this.pane = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-      uniforms: { uT: { value: this.rt.texture }, uNoise: { value: noise }, uL: cabinUniforms.uL, uC: cabinUniforms.uC, uSnow: cabinUniforms.uSnow },
+      uniforms: { uT: { value: this.rt.texture }, uNoise: { value: noise }, uL: cabinUniforms.uL, uC: cabinUniforms.uC, uSnow: cabinUniforms.uSnow, uTint: this.tint },
       vertexShader: "varying vec2 vUv; varying vec3 vP; void main(){ vUv=uv; vP=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }",
-      fragmentShader: /* glsl */ `precision highp float; uniform sampler2D uT, uNoise; uniform vec3 uL[4], uC[4], uSnow; varying vec2 vUv; varying vec3 vP;
+      fragmentShader: /* glsl */ `precision highp float; uniform sampler2D uT, uNoise; uniform vec3 uL[4], uC[4], uSnow, uTint; varying vec2 vUv; varying vec3 vP;
         void main(){ float s=texture2D(uT,vUv).r; float e=texture2D(uT,vUv+vec2(0.,.004)).r; vec3 l=uSnow*.5+vec3(.002);
           for(int i=0;i<4;i++){ vec3 d=uL[i]-vP; float d2=dot(d,d); l+=uC[i]*(.35+.65*max(0.,d.y*inversesqrt(d2)))/(d2+3.)*.5; }
           float film=texture2D(uNoise,vUv*vec2(2.,1.1)).r*.012+.004;               // a trace of dirt that catches the lamps
-          vec3 c=l*(s*(.55+.45*clamp(s-e+.5,0.,1.))+film*.35); gl_FragColor=vec4(c,s*.72); }`,
+          vec3 c=l*uTint*(s*(.55+.45*clamp(s-e+.5,0.,1.))+film*.35); gl_FragColor=vec4(c,s*.72); }`,
     });
     const pane = new THREE.Mesh(pg, this.pane); pane.renderOrder = 4; this.group.add(pane);
 
@@ -73,7 +75,7 @@ export class Glass {
   update(renderer: THREE.WebGLRenderer, dt: number, speed: number) {
     // --- wiper cycle: up and back, then a pause that depends on how much has settled ---
     this.last = this.angle;
-    const w = WIPERS[this.mode]; if (this.phase < 0) { this.pause = Math.min(this.pause, w.rest === Infinity ? 1e9 : w.rest) - (w.rest === Infinity ? 0 : dt * (1 + speed * 0.03)); if (this.pause <= 0) this.phase = 0; this.motion = 0; }
+    const w = this.snowfall === 0 && this.mode === 1 ? { stroke: 0.72, rest: 1e6 } : WIPERS[this.mode]; if (this.phase < 0) { this.pause = Math.min(this.pause, w.rest === Infinity ? 1e9 : w.rest) - (w.rest === Infinity ? 0 : dt * (1 + speed * 0.03)); if (this.pause <= 0) this.phase = 0; this.motion = 0; }
     else {
       this.phase += dt / w.stroke; const t = this.phase < 1 ? this.phase : 2 - this.phase;
       this.angle = REST + (FAR - REST) * (0.5 - 0.5 * Math.cos(Math.PI * clamp(t, 0, 1))); this.motion = Math.sin(Math.PI * clamp(t, 0, 1));
@@ -85,7 +87,7 @@ export class Glass {
     const pos = this.dots.geometry.getAttribute("position") as THREE.BufferAttribute, sz = this.dots.geometry.getAttribute("aS") as THREE.BufferAttribute;
     let n = 0; const put = (x: number, y: number, r: number, a: number) => { if (n < pos.count) { pos.setXYZ(n, x, y, 0); sz.setXY(n++, r, a); } };
     const swept = (x: number, y: number) => PIVOTS.some(p => { const d = Math.hypot(x - p.x, y - p.b); return d < p.r && d > p.r * 0.09 && Math.atan2(y - p.b, x - p.x) < FAR; });
-    if (this.fresh) for (let i = 0; i < 5200 && n < pos.count; i++) { const x = (Math.random() * 2 - 1) * SPAN, y = Math.random() ** 0.8 * LEN; if (!swept(x, y) || Math.random() < 0.02) put(x, y, 1.3 + Math.random() ** 4 * 5, 0.4 + Math.random() * 0.6); }
+    if (this.fresh && this.snowfall > 0) for (let i = 0; i < 5200 && n < pos.count; i++) { const x = (Math.random() * 2 - 1) * SPAN, y = Math.random() ** 0.8 * LEN; if (!swept(x, y) || Math.random() < 0.02) put(x, y, 1.3 + Math.random() ** 4 * 5, 0.4 + Math.random() * 0.6); }
     this.debt += dt * (26 + Math.min(40, speed) * 2.6) * this.snowfall;
     while (this.debt > 1 && n < pos.count) { this.debt--; const splash = this.burst && this.debt > 12; put(splash ? this.burst * Math.random() ** 0.6 * SPAN : (Math.random() * 2 - 1) * SPAN, Math.random() * LEN, splash ? 2 + Math.random() ** 3 * 13 : 1.4 + Math.random() ** 5 * 4.5, 0.35 + Math.random() * 0.65); }
     if (this.debt < 12) this.burst = 0;

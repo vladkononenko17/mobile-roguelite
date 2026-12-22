@@ -293,9 +293,11 @@ export class Cabin {
   }
 
   /** Lamps handed over in cabin coordinates. */
-  light(toCabin: THREE.Matrix4, snow: THREE.Color, side: THREE.Color) {
+  light(toCabin: THREE.Matrix4, snow: THREE.Color, side: THREE.Color, sun = 0) {
     const list = Array.from({ length: LAMPS }, (_, i) => ({ p: lights.uLampPos.value[i].clone().applyMatrix4(toCabin), c: lights.uLampCol.value[i] })).filter(q => q.c.lengthSq() > 0).sort((a, b) => a.p.lengthSq() - b.p.lengthSq());
     for (let i = 0; i < 4; i++) { const q = list[i]; if (q) { cabinUniforms.uL.value[i].copy(q.p); cabinUniforms.uC.value[i].copy(q.c); } else cabinUniforms.uC.value[i].set(0, 0, 0); }
+    // The sun is a lamp very far away; it takes the last slot when it is up.
+    if (sun > 0.004) { const D = 90, k = sun * (D * D + 3); cabinUniforms.uL.value[3].copy(lights.uSun.value).transformDirection(toCabin).multiplyScalar(D).add(EYE); cabinUniforms.uC.value[3].copy(lights.uSunCol.value).multiplyScalar(k); }
     cabinUniforms.uSnow.value.copy(snow); cabinUniforms.uSide.value.copy(side);
   }
 

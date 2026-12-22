@@ -5,6 +5,7 @@ import * as THREE from "three";
 export const LAMPS = 6;
 export const COOL = new THREE.Color(0.74, 0.88, 1.0), WARM = new THREE.Color(1.0, 0.56, 0.2);
 
+export const blank = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); blank.needsUpdate = true;
 export const lights = {
   uLampPos: { value: Array.from({ length: LAMPS }, () => new THREE.Vector3(0, -999, 0)) },
   uLampCol: { value: Array.from({ length: LAMPS }, () => new THREE.Vector3()) },
@@ -15,24 +16,52 @@ export const lights = {
   uHead: { value: 1 },
   uEye: { value: new THREE.Vector3() },
   uTime: { value: 0 },
+  // Daylight for the autumn road. uDay = 0 leaves the winter night untouched.
+  // uCast = 1 while the shadow map is drawn: only depth is wanted then.
+  uDay: { value: 0 }, uCast: { value: 0 }, uLampOn: { value: 1 }, uFog: { value: 0.0155 },
+  uSun: { value: new THREE.Vector3(-0.5, 0.2, -0.84).normalize() }, uSunCol: { value: new THREE.Vector3() },
+  uSkyTop: { value: new THREE.Vector3() }, uSkyLow: { value: new THREE.Vector3() }, uAfter: { value: new THREE.Vector3() }, uGround: { value: new THREE.Vector3() },
+  uShadow: { value: blank as THREE.Texture }, uShadowM: { value: new THREE.Matrix4() }, uShadowOn: { value: 0 },
 };
 
 export const GLSL_LIGHT = /* glsl */ `
 #define LAMPS ${LAMPS}
 uniform vec3 uLampPos[LAMPS]; uniform vec3 uLampCol[LAMPS];
 uniform vec3 uHeadPos, uHeadFwd, uHeadRight, uHeadUp, uEye; uniform float uHead, uTime;
+uniform vec3 uSun, uSunCol, uSkyTop, uSkyLow, uAfter, uGround; uniform float uDay, uFog, uShadowOn, uLampOn, uCast; uniform highp sampler2D uShadow; uniform mat4 uShadowM;
+// Clear sky: zenith to horizon, with the glow that gathers around a low sun.
+vec3 skyCol(vec3 d) {
+  float h = max(d.y,0.), m = max(0.,dot(normalize(vec3(d.x,d.y*.7,d.z)),uSun));
+  return mix(uSkyLow,uSkyTop,1.-exp(-h*3.6))+uAfter*(exp(-h*7.)*(.10+.75*pow(m,3.))+.30*pow(m,10.)+.5*pow(m,90.));
+}
+float sunVis(vec3 p) {
+  if (uShadowOn<.5) return 1.;
+  vec3 u = (uShadowM*vec4(p,1.)).xyz*.5+.5; vec2 e = abs(u.xy-.5);
+  if (e.x>.499||e.y>.499||u.z>1.) return 1.;
+  float s = 0., z = u.z-.0012;
+  for (int i=0;i<4;i++) { vec2 o = vec2(i<2?-.5:.5,(i==0||i==2)?-.5:.5)*vec2(.0011,.0011); s += step(z,texture2D(uShadow,u.xy+o).r); }
+  return mix(s*.25,1.,smoothstep(.42,.499,max(e.x,e.y)));
+}
+float gSun = -1.; // sunlight at this point, looked up once per fragment
+float sunHere(vec3 p) { if (gSun<0.) gSun = sunVis(p); return gSun; }
+vec3 dayLight(vec3 p, vec3 n, float wrap, float open) {
+  vec3 c = mix(uGround,uSkyTop*.62+uSkyLow*.36+uAfter*.05,n.y*.5+.5)*(.4+.6*open);
+  float s = max(0.,(dot(n,uSun)+wrap*.6)/(1.+wrap*.6));
+  if (s>0.&&uSunCol.x>.002) c += uSunCol*(s*sunHere(p));
+  return c*uDay;
+}
 const vec3 AMBIENT = vec3(.0036,.0046,.0062);
-const float HAZE = .0155;
 // wrap softens the terminator for snow; canopy darkens light that has to pass through trees.
 vec3 lampLight(vec3 p, vec3 n, float wrap, float canopy) {
   vec3 sum = vec3(0.);
-  for (int i=0;i<LAMPS;i++) {
+  if (uLampOn>.5) for (int i=0;i<LAMPS;i++) {
     vec3 l = uLampPos[i]-p; float d2 = dot(l,l); float d = sqrt(d2); l /= d;
     float cone = smoothstep(.02,.62,l.y);
     float lam = max(0.,(dot(n,l)+wrap)/(1.+wrap));
     sum += uLampCol[i]*(lam*cone/(d2+16.)*exp(-d*.016));
   }
-  return sum*canopy;
+  sum *= canopy; if (uDay>.001) sum += dayLight(p,n,wrap,canopy);
+  return sum;
 }
 vec3 headLight(vec3 p, vec3 n, float wrap) {
   vec3 l = uHeadPos-p; float d = length(l); l /= d;
@@ -48,7 +77,7 @@ vec3 headLight(vec3 p, vec3 n, float wrap) {
 // Light scattered towards the eye along a ray of length t.
 vec3 haze(vec3 ro, vec3 rd, float t) {
   vec3 sum = vec3(0.);
-  for (int i=0;i<LAMPS;i++) {
+  if (uLampOn>.5) for (int i=0;i<LAMPS;i++) {
     vec3 q = ro-uLampPos[i]; float b = dot(rd,q); float h = sqrt(max(.03,dot(q,q)-b*b));
     float near = (atan((t+b)/h)-atan(b/h))/h;
     vec3 mid = ro+rd*clamp(-b,0.,t)-uLampPos[i];
@@ -57,11 +86,13 @@ vec3 haze(vec3 ro, vec3 rd, float t) {
   }
   float f = max(0.,dot(rd,uHeadFwd));
   vec3 own = vec3(.9,.95,1.)*uHead*pow(f,9.)*(1.-exp(-t*.03))*.028*smoothstep(.22,-.05,dot(rd,uHeadUp));
-  return sum*.0040+own+vec3(.0042,.0052,.0068)*(1.-exp(-t*.016));
+  vec3 c = sum*.0040+own*(1.-.7*uDay)+vec3(.0042,.0052,.0068)*(1.-exp(-t*.016))*(1.-uDay);
+  if (uDay>.001) c += skyCol(vec3(rd.x,max(0.,rd.y*.5),rd.z))*(1.-exp(-t*uFog))*uDay;
+  return c;
 }
 vec3 fogged(vec3 c, vec3 p) {
   vec3 v = p-uEye; float t = length(v);
-  return c*exp(-t*HAZE)+haze(uEye,v/t,t);
+  return c*exp(-t*uFog)+haze(uEye,v/t,t);
 }`;
 
 /** Tileable multi-octave noise: r,g,b are different scales, a is fine grain. */

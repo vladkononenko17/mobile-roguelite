@@ -11,9 +11,14 @@ export interface Surface {
   edge(s: number, side: number): number; relief(s: number, off: number): number;
   trees(cell: number): Tree[]; treeCell(s: number): number;
   lamps?(s: number): Lamp[];
+  /** Roads other than packed snow describe their own grip and drag. */
+  feel?(s: number, off: number): Feel;
+  top?: number;
 }
+/** mu: grip; loose, deep: how far the wheel is into soft ground, 0..1; dust: what it throws up. */
+export interface Feel { mu: number; loose: number; deep: number; dust: number }
 export interface Wheel { x: number; z: number; load: number; slip: number; spin: number; deep: number; skid: number; travel: number }
-export type CarEvent = { kind: "tree" | "bank" | "pole" | "crash" | "shift"; force: number; side: number; id?: number };
+export type CarEvent = { kind: "tree" | "bank" | "pole" | "crash" | "shift" | "splash"; force: number; side: number; id?: number };
 
 const MASS = 1445, FRONT = 1.36, REAR = 1.40, BASE = FRONT + REAR, G = 9.81;
 const INERTIA = 2480, TYRE = 0.318, CG = 0.52;
@@ -113,7 +118,7 @@ export class Car {
     const rear = (this.wheels[2].spin + this.wheels[3].spin) / 2;
     this.rpm = approach(this.rpm, clamp(Math.abs(rear) * RPM * ratio + Math.max(0, 1 - spd / 6) * this.gas * 1650, 850, 6700), 14, h);
     const torque = 195 + 43 * Math.exp(-(((this.rpm - 3900) / 1880) ** 2)) - 36 * step01(5450, 6500, this.rpm);
-    const limit = reverse ? 1 - step01(4, 7, spd) : 1 - step01(TOP_SPEED - 3, TOP_SPEED + 3, spd * 3.6);
+    const limit = reverse ? 1 - step01(4, 7, spd) : 1 - step01((this.road.top ?? TOP_SPEED) - 3, (this.road.top ?? TOP_SPEED) + 3, spd * 3.6);
     const cut = this.shift < 0 ? 1 : 1 - 0.75 * Math.exp(-(((this.shift - 0.5) / 0.2) ** 2));
     const drive = way * Math.min(5500, (torque * ratio * 0.89) / TYRE) * T.drive * this.gas * cut * limit * (1 - this.hand) * (1 - 0.9 * this.brake);
 
@@ -124,10 +129,10 @@ export class Car {
       const w = this.wheels[i], front = i < 2, side = w.x > 0 ? 1 : -1;
       const wx = this.x + cb * w.x + sb * w.z, ws = this.s + cb * w.z - sb * w.x;
       const off = wx - this.road.centre(ws), over = Math.abs(off) - this.road.edge(ws, off < 0 ? -1 : 1);
-      const loose = step01(-1.1, 0.2, over), deep = step01(-0.15, 0.85, over);
+      const feel = this.road.feel?.(ws, off), loose = feel ? feel.loose : step01(-1.1, 0.2, over), deep = feel ? feel.deep : step01(-0.15, 0.85, over);
       const height = this.road.relief(ws, off);
       w.travel = approach(w.travel, clamp(height, -0.05, 0.4) * 0.6, 26, h);
-      w.deep = loose; deepSum += deep / 4;
+      w.deep = feel ? feel.dust : loose; deepSum += deep / 4;
       rough += w.travel / 4; roughZ += (w.travel * Math.sign(w.z)) / 4; roughX += (w.travel * side) / 4;
 
       const turn = front ? this.delta : 0, cs = Math.cos(turn), sn = Math.sin(turn);
@@ -135,7 +140,7 @@ export class Car {
       const along2 = fwd * cs + lat * sn, across = lat * cs - fwd * sn;
       const load = Math.max(400, (W * (front ? REAR : FRONT)) / BASE / 2 + ((front ? -1 : 1) * MASS * CG * this.az) / BASE / 2 - (side * MASS * CG * this.ax) / 3);
       const rut = Math.exp(-(((Math.abs(off) - 0.8) / 0.27) ** 2));
-      const mu = (T.mu + 0.025 * rut - 0.15 * loose) * (front ? 1 : T.rearBias);
+      const mu = (feel ? feel.mu : T.mu + 0.025 * rut - 0.15 * loose) * (front ? 1 : T.rearBias);
       const cap = load * mu * (front ? 1 : 1 + T.catchGrip * this.catching);
       const dir = Math.tanh(along2 * 2.7);
       const drag = front ? 0 : (1 - this.gas) * Math.min(300, Math.abs(along2) * 14);
@@ -157,7 +162,7 @@ export class Car {
       const fl = px * cs - py * sn, fr = py * cs + px * sn;
       F += fl; L += fr; M += fr * w.z - fl * w.x;
 
-      if (over > -0.35) {
+      if (over > -0.35 && !feel) {
         // The snow bank: climbing it costs energy and shoves the car back to the road.
         const k = this.road.slope(ws), inv = (off < 0 ? -1 : 1) / Math.hypot(1, k);
         const nr = (cb + k * sb) * inv, nf = (sb - k * cb) * inv;
@@ -284,10 +289,11 @@ export function surfaceOf(track: Track): Surface {
     treeCell: s => track.treeCell(s),
     trees(cell) {
       let v = cells.get(cell);
-      if (!v) { if (cells.size > 60) cells.clear(); v = track.trees(cell); cells.set(cell, v); }
+      if (!v) { if (cells.size > 60) cells.clear(); v = track.trees(cell).filter(t => !t.soft); cells.set(cell, v); }
       return v;
     },
-    lamps(s) { const i = track.lampIndex(s); return [i - 1, i, i + 1].filter(n => n >= 0).map(n => track.lamp(n)); },
+    lamps(s) { const i = track.lampIndex(s); return [i - 1, i, i + 1].filter(n => n >= 0).map(n => track.lamp(n)).filter(l => !l.hidden); },
+    ...("feel" in track ? { feel: (s: number, off: number) => (track as Track & { feel(s: number, off: number): Feel }).feel(s, off), top: 190 } : {}),
   };
 }
 export const FLAT: Surface = { centre: () => 0, slope: () => 0, grade: () => 0, tilt: () => 0, edge: () => 1e6, relief: () => 0, trees: () => [], treeCell: () => 0 };
