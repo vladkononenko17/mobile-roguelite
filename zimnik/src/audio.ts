@@ -184,5 +184,5 @@ export class Sound {
   }
   private playing: Track | null = null;
   resumeMusic() { if (!this.playing) this.play(Math.max(0, this.index)); else if (this.music.paused) void this.music.play().catch(() => undefined); }
-  eject() { this.music.pause(); this.music.removeAttribute("src"); this.music.load(); for (const t of this.tracks) URL.revokeObjectURL(t.url); this.tracks = []; this.index = -1; this.playing = null; this.onTrack?.(); }
+  eject() { this.music.pause(); this.music.removeAttribute("src"); this.music.load(); for (const t of this.tracks) if (t.id) URL.revokeObjectURL(t.url); this.tracks = []; this.index = -1; this.playing = null; this.onTrack?.(); }
 }

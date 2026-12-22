@@ -64,7 +64,7 @@ function labels() {
 let toastTimer = 0; const toast = (t: string) => { const e = $("toast"); e.textContent = t; e.hidden = false; clearTimeout(toastTimer); toastTimer = window.setTimeout(() => { e.hidden = true; }, 2400); };
 function go(p: Phase) {
   phase = p; $("intro").hidden = p !== "menu"; $("hud").hidden = p === "menu" || !cfg.hud; $("panel").hidden = p !== "pause" && p !== "over"; $("touch").hidden = !touch || p !== "drive";
-  $("menu").hidden = p === "menu"; $("wipers").hidden = p !== "drive"; $("resume").hidden = p === "over"; document.body.className = `${touch ? "touch " : ""}${p}`; if (p !== "drive") for (const k of Object.keys(held) as (keyof typeof held)[]) held[k] = false;
+  $("menu").hidden = p === "menu"; $("wipers").hidden = p !== "drive"; radio(); $("resume").hidden = p === "over"; document.body.className = `${touch ? "touch " : ""}${p}`; if (p !== "drive") for (const k of Object.keys(held) as (keyof typeof held)[]) held[k] = false;
 }
 function start() { void sound.start(); if (cfg.radio) sound.resumeMusic(); if (phase === "menu" || phase === "over") newRun(); go("drive"); if (touch && innerHeight > innerWidth) toast("Поверни телефон: горизонтально видно весь салон"); }
 function pause() { if (phase === "drive") { $("p-title").textContent = "Пауза"; $("p-text").textContent = mode === "autumn" ? "На асфальті машина тримається міцно, на ґрунтовці та мокрому листі пливе. Перед паромом скинь швидкість." : "Коротко потягни ручник у повороті, тримай газ і лови машину кермом у бік заносу."; go("pause"); } else if (phase === "pause") go("drive"); }
@@ -89,7 +89,7 @@ const TABS: Record<string, Row[]> = {
     { label: "", button: "Повернути типовий вигляд", press: () => { const { mix: _m, quality: _q, sound: _s, wipers: _w, speaker: _p, ...rest } = DEFAULTS; void _m; void _q; void _s; void _w; void _p; Object.assign(cfg, rest); ambience(); rows("view"); } },
   ],
   drive: [flag("Допомога в заносі", "assist"), flag("Показувати прилади на екрані", "hud"), { label: "Двірники", options: WIPER_NAMES.map((n, i) => [String(i), n] as [string, string]), get: () => String(cfg.wipers), set: (v: string) => { setWipers(Number(v)); } }, { ...num("Снігопад", "snowfall", 0, 2, 0.1, pc), set: (v: number) => { cfg.snowfall = v; ambience(); } }],
-  sound: [{ label: "Динаміки", options: [["auto", "Авто"], ["small", "Телефон або ноутбук"], ["full", "Навушники або колонки"]], get: () => cfg.speaker, set: (v: string) => { cfg.speaker = v as Settings["speaker"]; ambience(); } }, vol("Загальна гучність", "master"), vol("Мотор", "engine"), vol("Вихлоп", "exhaust"), vol("Вітер", "wind"), vol("Сніг і шини", "snow"), vol("Удари", "impacts"), vol("Двірники", "wipers"), vol("Музика", "music"), { label: "Магнітола", button: "Додати свої треки або відео", press: () => $("files").click() }, { label: "", button: "Наступний трек", press: nextTrack }, { label: "", button: "Прибрати всі треки", press: () => { void stereo.clear(); sound.eject(); toast("Магнітола порожня"); } }, { label: "Стан звуку", info: () => `${sound.report()} · версія ${/-([\w-]{8})\.js/.exec(import.meta.url)?.[1] ?? "dev"}` }],
+  sound: [{ label: "Динаміки", options: [["auto", "Авто"], ["small", "Телефон або ноутбук"], ["full", "Навушники або колонки"]], get: () => cfg.speaker, set: (v: string) => { cfg.speaker = v as Settings["speaker"]; ambience(); } }, vol("Загальна гучність", "master"), vol("Мотор", "engine"), vol("Вихлоп", "exhaust"), vol("Вітер", "wind"), vol("Сніг і шини", "snow"), vol("Удари", "impacts"), vol("Двірники", "wipers"), vol("Музика", "music"), { label: "Магнітола", button: "Додати свої треки або відео", press: () => $("files").click() }, { label: "", button: "Наступний трек", press: nextTrack }, { label: "", button: "Прибрати свої треки", press: () => { void stereo.clear(); sound.eject(); sound.tracks = [stereo.HOUSE]; radio(); if (cfg.radio) sound.resumeMusic(); toast("Лишилася музика гри"); } }, { label: "Стан звуку", info: () => `${sound.report()} · версія ${/-([\w-]{8})\.js/.exec(import.meta.url)?.[1] ?? "dev"}` }],
 };
 function rows(tab: string) {
   document.querySelectorAll<HTMLElement>("[data-tab]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tab === tab)));
@@ -128,13 +128,15 @@ $("mute").onclick = () => { cfg.sound = !cfg.sound; void sound.start(); labels()
 $("full").onclick = () => { if (document.fullscreenElement) void document.exitFullscreen(); else document.documentElement.requestFullscreen?.().then(() => (screen.orientation as unknown as { lock?(o: string): Promise<void> }).lock?.("landscape")).catch(() => undefined); };
 $<HTMLInputElement>("files").onchange = e => {
   const input = e.target as HTMLInputElement, files = [...(input.files ?? [])]; input.value = ""; if (!files.length) return; void sound.start(); cfg.radio = true; keep();
-  void (async () => { let kept = true, first = sound.tracks.length; for (const f of files) { const r = await stereo.add(f, sound.tracks.length + 1); sound.tracks.push(r.track); kept &&= r.kept; if (first >= 0) { sound.play(first); first = -1; } } toast(kept ? `Додано треків: ${files.length}. Гра їх запам'ятала` : "Трек грає, але браузер не дав його зберегти"); })().catch(() => toast("Не вдалося відкрити цей файл"));
+  void (async () => { if (own().length === 0) sound.eject(); let kept = true, first = sound.tracks.length; for (const f of files) { const r = await stereo.add(f, sound.tracks.length + 1); sound.tracks.push(r.track); kept &&= r.kept; if (first >= 0) { sound.play(first); first = -1; } } toast(kept ? `Додано треків: ${files.length}. Гра їх запам'ятала` : "Трек грає, але браузер не дав його зберегти"); })().catch(() => toast("Не вдалося відкрити цей файл"));
 };
-/** One tap switches the stereo on or off; with nothing on the shelf it asks for a file. */
-function radio() { const on = cfg.radio && sound.tracks.length > 0; $("radio").innerHTML = "Магнітола <b></b>"; $("radio").querySelector("b")!.textContent = !sound.tracks.length ? "додати музику" : on ? sound.tracks[Math.max(0, sound.index)].name : "вимк."; }
-function nextTrack() { if (!sound.tracks.length) { $("files").click(); return; } cfg.radio = true; keep(); void sound.start(); sound.play(sound.index + 1); toast(sound.tracks[sound.index].name); }
-$("radio").onclick = () => { if (!sound.tracks.length) { $("files").click(); return; } cfg.radio = !cfg.radio; keep(); void sound.start(); if (cfg.radio) sound.resumeMusic(); else sound.music.pause(); radio(); };
-sound.onTrack = radio; radio(); void stereo.shelf().then(t => { sound.tracks.unshift(...t); radio(); if (cfg.radio && t.length && phase === "drive") sound.resumeMusic(); });
+/** The game's own tune plays until the player adds something; one tap switches the stereo on or off. */
+function own() { return sound.tracks.filter(t => t !== stereo.HOUSE); }
+function radio() { $("own").hidden = phase !== "menu" || own().length > 0; $("radio").innerHTML = "Магнітола <b></b>"; $("radio").querySelector("b")!.textContent = cfg.radio ? sound.tracks[Math.max(0, sound.index)]?.name ?? "…" : "вимк."; }
+function nextTrack() { if (!sound.tracks.length) return; cfg.radio = true; keep(); void sound.start(); sound.play(sound.index + 1); toast(sound.tracks[sound.index].name); }
+$("own").onclick = () => $("files").click();
+$("radio").onclick = () => { cfg.radio = !cfg.radio; keep(); void sound.start(); if (cfg.radio) sound.resumeMusic(); else sound.music.pause(); radio(); };
+sound.onTrack = radio; radio(); void stereo.shelf().then(t => { if (!sound.tracks.length) sound.tracks = t.length ? t : [stereo.HOUSE]; radio(); if (cfg.radio && phase !== "menu") sound.resumeMusic(); });
 addEventListener("hashchange", () => { readHash(); newRun(); go("menu"); });
 
 $("wipers").onclick = () => { setWipers(cfg.wipers + 1); keep(); };
