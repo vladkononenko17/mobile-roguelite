@@ -24,6 +24,9 @@ async function measure(data: ArrayBuffer) {
     return survey(levels, step);
   } catch { return { gain: 1, end: 0 }; }
 }
+/** What plays until the player adds something: written for the game, see scripts/zimnik-music. */
+export const HOUSE: Track = { id: 0, name: "Дорога до порома", url: `${import.meta.env?.BASE_URL ?? "/"}zimnik/road.m4a`, gain: 1, end: 0 };
+
 /** Camera-roll and downloaded clips come with machine-made names nobody wants to read. */
 export const title = (file: string, n: number) => { const s = file.replace(/\.[^.]+$/, "").replace(/_+/g, " ").trim(); return !s || /^[\w-]{18,}$/.test(s) || /^(image|img|video|trim)[\s.\w-]*$/i.test(s) ? `Трек ${n}` : s; };
 
