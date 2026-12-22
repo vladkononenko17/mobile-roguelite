@@ -32,6 +32,7 @@ body.touch .speed { bottom: auto; right: auto; left: 50%; transform: translateX(
 @media (max-width: 700px) { #corner button { padding: 6px 9px; } .set { grid-template-columns: 1fr 1fr 48px; } }
 @media (max-height: 460px) { #intro { display: grid; grid-template-columns: auto 1fr; gap: 0 26px; width: 88vw; align-items: end; } #intro h1 { grid-row: 1/4; margin: 0; } #intro .deg { grid-column: 2; margin-bottom: 8px; } .modes, #go, .seed { grid-column: 2; } .keys { display: none; } }
 @media (orientation: portrait) { #touch button { width: 62px; height: 62px; font-size: 11px; } #touch .gas { width: 66px; height: 88px; } #touch div { gap: 6px; } #note { top: 74px; } body.touch .speed { bottom: 124px; } body.touch #state { bottom: 186px; } body.menu::before { background: linear-gradient(0deg, #020304e6 30%, transparent 72%); } }
-#wipers { position: fixed; z-index: 5; top: calc(max(16px, env(safe-area-inset-top)) + 54px); left: max(22px, env(safe-area-inset-left)); padding: 5px 12px; min-height: 36px; font-size: 13px; color: var(--dim); opacity: .9; } #wipers b { color: var(--ink); font-weight: 600; margin-left: 4px; }
-@media (max-height: 460px) { #wipers { min-height: 40px; } }
+#knobs { position: fixed; z-index: 5; top: calc(max(16px, env(safe-area-inset-top)) + 54px); left: max(22px, env(safe-area-inset-left)); display: flex; gap: 8px; } .menu #knobs { top: max(16px, env(safe-area-inset-top)); }
+#knobs button { padding: 5px 12px; min-height: 36px; font-size: 13px; color: var(--dim); opacity: .9; white-space: nowrap; } #knobs b { color: var(--ink); font-weight: 600; margin-left: 4px; display: inline-block; max-width: 128px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+@media (max-height: 460px) { #knobs button { min-height: 40px; } }
 .set .info { grid-column: 2/4; text-align: left; font-size: 13px; }

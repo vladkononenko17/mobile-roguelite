@@ -22,7 +22,7 @@
       <button id="full" title="На весь екран · L">⛶</button>
     </nav>
 
-    <button id="wipers" title="Двірники · E" hidden></button>
+    <div id="knobs"><button id="wipers" title="Двірники · E" hidden></button><button id="radio" title="Магнітола · N: наступний трек"></button></div>
     <section id="intro">
       <p class="deg" id="deg">−27°</p>
       <h1 id="name">Зимник</h1>
@@ -59,7 +59,7 @@
     </section>
     <div id="toast" hidden></div>
     <input id="emblem" type="file" accept="image/*" hidden />
-    <input id="files" type="file" accept="audio/*" multiple hidden />
+    <input id="files" type="file" accept="audio/*,video/*" multiple hidden />
     <script type="module" src="./src/main.ts"></script>
   </body>
 </html>

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Track, SECTOR, SPRINT_LENGTH, HALF_ROAD } from '../zimnik/src/track.ts';
 import { Autumn, DECK, GOAL, SHORE } from '../zimnik/src/autumn.ts';
+import { survey, title } from '../zimnik/src/stereo.ts';
 import { Car, FLAT, STEP, surfaceOf } from '../zimnik/src/physics.ts';
 
 const idle = { steer: 0, throttle: 0, brake: 0, handbrake: 0, digital: true, assist: true };
@@ -73,4 +74,11 @@ test('the autumn road leads to the ferry and stays clear of trees and props', ()
     car.advance({ ...idle, digital: false, steer: (Math.atan2(dx, ahead) - car.yaw) * 3.2 - car.r * 0.25 + car.beta * 0.6, throttle: kmh < v ? 1 : 0, brake: kmh > v + 6 ? 0.8 : 0 }); time += STEP;
   }
   assert.ok(!car.crashed && time > 200 && time < 400, `ferry reached in ${time.toFixed(0)} s at ${car.s.toFixed(0)}`);
+});
+
+test('the stereo levels quiet recordings and stops before a loud closing jingle', () => {
+  const song = Array.from({ length: 176 }, (_, i) => 0.03 + 0.01 * Math.sin(i)), clip = survey([...song, 0.3, 0.32, 0.2, 0.01], 0.25);
+  assert.ok(clip.end > 43 && clip.end < 43.9, `${clip.end}`); assert.ok(clip.gain > 3 && clip.gain <= 5);
+  assert.equal(survey(song, 0.25).end, 0); assert.equal(survey([0, 0], 0.25).gain, 1);
+  assert.equal(title('5cc0e7b1-v1c044g50000dac46uvog65p5f0q4j80.mp4', 2), 'Трек 2'); assert.equal(title('Моя пісня.mp3', 1), 'Моя пісня');
 });
