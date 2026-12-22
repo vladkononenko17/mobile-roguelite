@@ -10,15 +10,19 @@ import map from "./engine-map.json";
 const WORKLET = /* js */ `
 class Six extends AudioWorkletProcessor {
   static get parameterDescriptors(){ return [{name:'rpm',defaultValue:850,automationRate:'k-rate'},{name:'load',defaultValue:0,automationRate:'k-rate'},{name:'on',defaultValue:0,automationRate:'k-rate'}]; }
-  constructor(o){ super(); const d=o.processorOptions; this.a=d.inside; this.b=d.tail; this.n=d.length; this.on=[]; this.off=[]; d.loops.forEach((l,i)=>(l[1]?this.on:this.off).push({rpm:l[0],cyc:l[2],at:i*d.length})); this.ph=0; this.r=850; this.l=0; this.g=0; this.w=0; this.s=1; this.e=.05; this.h=0; }
-  // One loop at the current crank phase, four-point interpolation, wrapped at the seam.
-  read(q){ const n=this.n, x=(this.ph/q.cyc%1)*n, i=Math.floor(x), t=x-i, m=q.at, i0=m+(i+n-1)%n, i1=m+i%n, i2=m+(i+1)%n, i3=m+(i+2)%n;
+  constructor(o){ super(); const d=o.processorOptions; this.a=d.inside; this.b=d.tail; this.n=d.length; this.on=[]; this.off=[]; d.loops.forEach((l,i)=>(l[1]?this.on:this.off).push({rpm:l[0],cyc:l[2],at:i*d.length})); this.ph=0; this.r=850; this.l=0; this.g=0; this.w=0; this.s=1; this.e=.05; this.h=0; this.v=0; this.oa=0; this.ob=3; this.m=0; this.up=1; }
+  roll(){ this.s=Math.imul(this.s,1664525)+1013904223|0; return this.s/4294967296+.5; }
+  // One loop at the current crank phase, four-point interpolation, wrapped at the seam. o skips whole engine cycles.
+  read(q,o){ const n=this.n, x=((this.ph+o)/q.cyc%1)*n, i=Math.floor(x), t=x-i, m=q.at, i0=m+(i+n-1)%n, i1=m+i%n, i2=m+(i+1)%n, i3=m+(i+2)%n;
     const h=d=>{ const p=d[i0],y=d[i1],z=d[i2],u=d[i3]; return y+.5*t*(z-p+t*(2*p-5*y+4*z-u+t*(3*(y-z)+u-p))); }; this.x=h(this.a); this.y=h(this.b); }
   process(_,out,par){ const A=out[0][0], B=out[1]&&out[1][0], C=out[2]&&out[2][0]; if(!A) return true; const kr=1-Math.exp(-1/(sampleRate*.018)), kl=1-Math.exp(-1/(sampleRate*.03));
     for(let i=0;i<A.length;i++){ this.r+=(par.rpm[0]-this.r)*kr; this.l+=(par.load[0]-this.l)*kl; this.g+=(par.on[0]-this.g)*kl;
-      this.s=Math.imul(this.s,1664525)+1013904223|0; this.w+=(this.s/2147483648-this.w)*.0006; const r=Math.max(500,this.r*(1+this.w*.12)); this.ph+=r/120/sampleRate;
+      this.s=Math.imul(this.s,1664525)+1013904223|0; this.w+=(this.s/2147483648-this.w)*.0006; this.v+=(this.s/2147483648-this.v)*.00004;
+      // At idle the revs wander a little, and two readers trade places on randomly chosen cycles, so no pattern repeats.
+      const calm=Math.min(1,Math.max(0,(1500-this.r)/400)), r=Math.max(500,this.r*(1+this.w*.12+this.v*1.6*calm)), was=this.ph; this.ph+=r/120/sampleRate;
+      if(calm>0||(this.m>0&&this.m<1)){ this.m+=this.up*(this.ph-was)/1.4; if(this.m>=1){ this.m=1; this.up=-1; this.oa=Math.floor(this.roll()*997); } else if(this.m<=0){ this.m=0; this.up=1; this.ob=Math.floor(this.roll()*997); } }
       const T=this.on; let k=0; while(k<T.length-2&&T[k+1].rpm<r) k++; const t=Math.min(1,Math.max(0,Math.log(r/T[k].rpm)/Math.log(T[k+1].rpm/T[k].rpm)));
-      const p=Math.sqrt(this.l), c=Math.sqrt(1-this.l); let a=0,b=0; const add=(q,g)=>{ if(g<.003) return; this.read(q); a+=this.x*g; b+=this.y*g; };
+      const p=Math.sqrt(this.l), c=Math.sqrt(1-this.l); let a=0,b=0; const add=(q,g)=>{ if(g<.003) return; if(this.m<1){ const h=g*(1-this.m); this.read(q,this.oa); a+=this.x*h; b+=this.y*h; } if(this.m>0){ const h=g*this.m; this.read(q,this.ob); a+=this.x*h; b+=this.y*h; } };
       add(this.on[k],p*(1-t)); add(this.on[k+1],p*t); add(this.off[k],c*(1-t)); add(this.off[k+1],c*t);
       const drive=1+2.2*this.l; A[i]=Math.tanh(a*drive*1.6)/(1.6*Math.sqrt(drive))*this.g; if(B) B[i]=Math.tanh(b*drive*1.4)/(1.4*Math.sqrt(drive))*this.g;
       // For small speakers: the same note, levelled and folded into overtones that they can reproduce.
@@ -156,7 +160,7 @@ export class Sound {
     set(this.master.gain, this.muted || !active ? 0 : m.master * 1.25, 0.08);
     const revs = Math.min(1, Math.max(0, (car.rpm - 800) / 5200));
     if (this.six) { const p = this.six.parameters; set(p.get("rpm")!, car.rpm, 0.012); set(p.get("load")!, Math.min(1, gas), 0.02); set(p.get("on")!, 1, 0.08); }
-    const lift = 1.9 - 0.9 * gas; set(this.g.engine.gain, 0.44 * lift * m.engine); set(this.g.exhaust.gain, 0.5 * lift * m.exhaust); set(this.f.inside.frequency, 650 + revs * 450 + gas * 700); set(this.f.tail.frequency, 300 + revs * 250 + gas * 350);
+    const lift = (1.9 - 0.9 * gas) * (1 - 0.22 * Math.max(0, 1 - revs * 6) * (1 - gas)); set(this.g.engine.gain, 0.44 * lift * m.engine); set(this.g.exhaust.gain, 0.5 * lift * m.exhaust); set(this.f.inside.frequency, 650 + revs * 450 + gas * 700); set(this.f.tail.frequency, 300 + revs * 250 + gas * 350);
     set(this.g.near.gain, (this.small ? 0.29 * (0.62 + 0.95 * revs) * (1.4 - 0.4 * gas) : 0.05) * m.engine, 0.1);
     // The hiss of air and snow grows with speed but levels off, and ducks under a working engine.
     set(this.g.road.gain, (this.small ? 3 : 4.4) * (1 - 0.45 * gas), 0.12);
