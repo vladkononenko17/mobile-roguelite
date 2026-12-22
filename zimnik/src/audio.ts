@@ -2,6 +2,7 @@
 // in step with the crankshaft; wind, tyres, wipers and knocks are shaped noise that stays behind it.
 // The player's own music can be added and is played as if from the car's speakers.
 import { lerp } from "./track.ts";
+import type { Track } from "./stereo.ts";
 import type { Car, CarEvent } from "./physics.ts";
 import type { Mix } from "./save.ts";
 import map from "./engine-map.json";
@@ -55,7 +56,7 @@ function bodyResponse(c: BaseAudioContext): AudioBuffer {
 }
 
 export class Sound {
-  ctx: AudioContext | null = null; music: HTMLAudioElement; tracks: { name: string; url: string }[] = []; index = -1;
+  ctx: AudioContext | null = null; music: HTMLAudioElement; tracks: Track[] = []; index = -1;
   private g: Record<string, GainNode> = {}; private f: Record<string, BiquadFilterNode> = {}; private six: AudioWorkletNode | null = null;
   private master!: GainNode; private record: MediaStreamAudioDestinationNode | null = null; private noise!: AudioBuffer; private wiping = 0; private muted = false; private mix: Mix; private opening: Promise<void> | null = null;
   private tape: MediaElementAudioSourceNode | null = null; private probe: AnalyserNode | null = null; private heard = 0; private looked = 0; private last: Record<string, number> = {}; private sources: AudioBufferSourceNode[] = [];
@@ -162,7 +163,7 @@ export class Sound {
     // Tyres on tar hum low and even; on dirt they rattle and spit gravel.
     if (G !== null) { set(this.g.roll.gain, Math.min(1, v / 24) * lerp(0.19, 0.26, G) * s); set(this.g.crunch.gain, Math.min(1, v / 14) * lerp(0.008, 0.05, G) * s * (1 + car.skid)); }
     set(this.f.roll.frequency, G === null ? 150 : lerp(210 + v * 5, 260, G)); set(this.f.crunch.frequency, G === null ? 1500 : lerp(900 + v * 12, 1900, G)); set(this.g.bank.gain, Math.min(1, car.bank * 1.4) * Math.min(1, v / 9) * 0.6 * s);
-    this.wiping += (wiper - this.wiping) * 0.4; set(this.g.wiper.gain, this.wiping * 0.045 * m.wipers, 0.02); set(this.g.music.gain, 0.55 * m.music);
+    this.wiping += (wiper - this.wiping) * 0.4; set(this.g.wiper.gain, this.wiping * 0.045 * m.wipers, 0.02); const now = this.playing; set(this.g.music.gain, 0.55 * m.music * (now?.gain ?? 1)); if (now?.end && this.music.currentTime >= now.end) this.play(this.index + 1);
   }
   event(e: CarEvent) { if (this.live && this.ctx && !this.muted) this.knock(e, this.ctx.currentTime); }
   knock(e: CarEvent, t: number) {
@@ -174,6 +175,14 @@ export class Sound {
     else if (e.kind === "shift") { thump(140, 70, 0.06, 0.07); burst(1800, 2, 0.04, 0.05); }
     else { thump(120, 34, 0.35, 0.95 * e.force); burst(420, 0.7, 0.4, 1.1 * e.force); burst(2600, 1.2, e.kind === "crash" ? 0.9 : 0.16, 0.5 * e.force); }
   }
-  addFiles(files: FileList) { for (const f of files) this.tracks.push({ name: f.name.replace(/\.[^.]+$/, ""), url: URL.createObjectURL(f) }); if (this.index < 0) this.play(0); }
-  play(i: number) { if (!this.tracks.length) return; this.index = (i + this.tracks.length) % this.tracks.length; this.music.src = this.tracks[this.index].url; void this.music.play().catch(() => undefined); }
+  // --- car stereo ---
+  onTrack: (() => void) | null = null;
+  play(i: number) {
+    if (!this.tracks.length) return; this.index = (i + this.tracks.length) % this.tracks.length; const t = this.tracks[this.index];
+    if (this.playing !== t) { this.playing = t; this.music.src = t.url; } else this.music.currentTime = 0;
+    void this.music.play().catch(() => undefined); this.onTrack?.();
+  }
+  private playing: Track | null = null;
+  resumeMusic() { if (!this.playing) this.play(Math.max(0, this.index)); else if (this.music.paused) void this.music.play().catch(() => undefined); }
+  eject() { this.music.pause(); this.music.removeAttribute("src"); this.music.load(); for (const t of this.tracks) URL.revokeObjectURL(t.url); this.tracks = []; this.index = -1; this.playing = null; this.onTrack?.(); }
 }
