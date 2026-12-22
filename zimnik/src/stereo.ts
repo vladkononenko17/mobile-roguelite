@@ -27,6 +27,10 @@ async function measure(data: ArrayBuffer) {
 /** What plays until the player adds something: written for the game, see scripts/zimnik-music. */
 export const HOUSE: Track = { id: 0, name: "Дорога до порома", url: `${import.meta.env?.BASE_URL ?? "/"}zimnik/road.m4a`, gain: 1, end: 0 };
 
+/** The slowed setting: speed and pitch drop together, like a tape running down, with a long hall behind. */
+export const SLOW = 0.8, HALL = 0.55;
+/** Soft edges for a track that repeats, so a short clip does not start over with a jolt. */
+export function fade(at: number, end: number): number { const a = Math.min(1, 0.1 + at / 0.8), b = end > 0 ? Math.min(1, Math.max(0, (end - at) / 1.8)) : 1; return a * b; }
 /** Camera-roll and downloaded clips come with machine-made names nobody wants to read. */
 export const title = (file: string, n: number) => { const s = file.replace(/\.[^.]+$/, "").replace(/_+/g, " ").trim(); return !s || /^[\w-]{18,}$/.test(s) || /^(image|img|video|trim)[\s.\w-]*$/i.test(s) ? `Трек ${n}` : s; };
 
