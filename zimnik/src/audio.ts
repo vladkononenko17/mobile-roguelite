@@ -190,6 +190,8 @@ export class Sound {
   slow = true;
   private slowed() { return this.slow && !!this.playing && this.playing !== HOUSE; }
   pace() { const m = this.music as HTMLAudioElement & { webkitPreservesPitch?: boolean }; m.preservesPitch = false; if ("webkitPreservesPitch" in m) m.webkitPreservesPitch = false; m.defaultPlaybackRate = m.playbackRate = this.slowed() ? SLOW : 1; }
+  /** A new ride opens with the track that was added last, from its first note. */
+  begin() { this.play(this.tracks.length - 1); }
   resumeMusic() { if (!this.playing) this.play(Math.max(0, this.index)); else if (this.music.paused) void this.music.play().catch(() => undefined); }
   eject() { this.music.pause(); this.music.removeAttribute("src"); this.music.load(); for (const t of this.tracks) if (t.id) URL.revokeObjectURL(t.url); this.tracks = []; this.index = -1; this.playing = null; this.onTrack?.(); }
 }

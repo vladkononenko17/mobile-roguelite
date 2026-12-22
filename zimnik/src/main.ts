@@ -66,7 +66,8 @@ function go(p: Phase) {
   phase = p; $("intro").hidden = p !== "menu"; $("hud").hidden = p === "menu" || !cfg.hud; $("panel").hidden = p !== "pause" && p !== "over"; $("touch").hidden = !touch || p !== "drive";
   $("menu").hidden = p === "menu"; $("wipers").hidden = p !== "drive"; radio(); $("resume").hidden = p === "over"; document.body.className = `${touch ? "touch " : ""}${p}`; if (p !== "drive") for (const k of Object.keys(held) as (keyof typeof held)[]) held[k] = false;
 }
-function start() { void sound.start(); if (cfg.radio) sound.resumeMusic(); if (phase === "menu" || phase === "over") newRun(); go("drive"); if (touch && innerHeight > innerWidth) toast("Поверни телефон: горизонтально видно весь салон"); }
+function ride() { newRun(); if (cfg.radio) sound.begin(); go("drive"); }
+function start() { void sound.start(); if (phase === "menu" || phase === "over") ride(); else { if (cfg.radio) sound.resumeMusic(); go("drive"); } if (touch && innerHeight > innerWidth) toast("Поверни телефон: горизонтально видно весь салон"); }
 function pause() { if (phase === "drive") { $("p-title").textContent = "Пауза"; $("p-text").textContent = mode === "autumn" ? "На асфальті машина тримається міцно, на ґрунтовці та мокрому листі пливе. Перед паромом скинь швидкість." : "Коротко потягни ручник у повороті, тримай газ і лови машину кермом у бік заносу."; go("pause"); } else if (phase === "pause") go("drive"); }
 function finish(title: string, text: string) { $("p-title").textContent = title; $("p-text").textContent = text; keep(); labels(); go("over"); }
 function summary() { return `${far(metres)} за ${clock(runTime)}\nНайдовший занос ${Math.round(car.longestSlide)} м, кут до ${Math.round(car.bestSlide)}°`; }
@@ -111,7 +112,7 @@ addEventListener("keydown", e => {
   const k = KEYS[e.code];
   if (k && (phase === "drive" || (phase === "menu" && k === "gas"))) { e.preventDefault(); if (phase === "menu" && !e.repeat) start(); held[k] = true; return; }
   if (e.repeat) return;
-  if (e.code === "Escape") pause(); else if (e.code === "KeyR" && phase !== "menu") { newRun(); go("drive"); } else if (e.code === "KeyE") { setWipers(cfg.wipers + 1); keep(); }
+  if (e.code === "Escape") pause(); else if (e.code === "KeyR" && phase !== "menu") ride(); else if (e.code === "KeyE") { setWipers(cfg.wipers + 1); keep(); }
   else if (e.code === "KeyM") $("mute").click(); else if (e.code === "KeyL") $("full").click(); else if (e.code === "KeyN") nextTrack(); else if (e.code === "KeyV") $("rec").click(); else if (e.code === "KeyH") { cfg.hud = !cfg.hud; go(phase); }
 });
 addEventListener("keyup", e => { const k = KEYS[e.code]; if (k) held[k] = false; });
@@ -121,7 +122,7 @@ document.querySelectorAll<HTMLElement>("[data-k]").forEach(b => { const k = b.da
 canvas.addEventListener("pointerdown", e => { look.drag = e.pointerId; look.px = e.clientX; look.py = e.clientY; canvas.setPointerCapture(e.pointerId); });
 canvas.addEventListener("pointermove", e => { if (e.pointerId !== look.drag) return; look.tx = clamp(look.tx + (e.clientX - look.px) * 0.004, -2.1, 2.1); look.ty = clamp(look.ty + (e.clientY - look.py) * 0.003, -0.8, 0.5); look.px = e.clientX; look.py = e.clientY; });
 for (const t of ["pointerup", "pointercancel"] as const) canvas.addEventListener(t, () => { look.drag = -1; });
-$("go").onclick = start; $("menu").onclick = pause; $("resume").onclick = pause; $("restart").onclick = () => { newRun(); go("drive"); }; $("home").onclick = () => { newRun(); go("menu"); };
+$("go").onclick = start; $("menu").onclick = pause; $("resume").onclick = pause; $("restart").onclick = ride; $("home").onclick = () => { newRun(); sound.music.pause(); go("menu"); };
 $("m-autumn").onclick = () => { mode = "autumn"; newRun(); }; $("m-rally").onclick = () => { mode = "rally"; newRun(); }; $("m-sprint").onclick = () => { mode = "sprint"; newRun(); }; $("reroll").onclick = () => { seed = crypto.getRandomValues(new Uint32Array(1))[0]; newRun(); };
 $("copy").onclick = () => { navigator.clipboard?.writeText(location.href).then(() => toast("Посилання на трасу скопійовано"), () => toast(location.href)); };
 $("mute").onclick = () => { cfg.sound = !cfg.sound; void sound.start(); labels(); keep(); };
