@@ -27,6 +27,18 @@ def dewhistle(v, cycles):
     allow = np.where(order, np.interp(f, [700, 1000, 1600], [18, 12, 6]), np.interp(f, [700, 900], [10, 5]))
     cap = np.minimum(floor + allow, m[f < 700].max() - 16 - 14 * np.log2(np.maximum(f, 700) / 700))
     return np.fft.irfft(X * 10 ** ((np.where(f > 700, np.minimum(m, cap), m) - m) / 20), LEN)
+def settle(v, cycles, amount):
+    """Idle heard from the driver's seat: a low even hum with a soft murmur above it. The intake runners ring
+    near 720 Hz and the headers near 450 Hz whatever the revs; under load that is the engine's voice, but at
+    idle there is nothing to cover it and it reads as a whistle. Replace those humps by a plain slope."""
+    X = np.fft.rfft(v); j = np.arange(len(X)); f = j * RATE / LEN; m = 20 * np.log10(np.abs(X) + 1e-9); lf = np.log2(np.maximum(f, 20))
+    # smoothed level in steps of a tenth of an octave, a third of an octave wide
+    g = np.arange(np.log2(60), np.log2(RATE / 2), .1); lev = np.array([10 * np.log10(np.mean(10 ** (m[np.abs(lf - x) < .17] / 10)) + 1e-9) for x in g]); s = np.interp(lf, g, lev)
+    ref = np.interp(np.log2(230), g, lev); want = ref - 11 * (lf - np.log2(230)); shape = np.clip(want - s, -34, 7) * np.clip((lf - np.log2(210)) / .35, 0, 1); m2 = m + shape
+    floor = median_filter(m2, 121); firing = np.minimum(j % (3 * cycles), -j % (3 * cycles)) <= 1; edge = np.clip((f - 280) / 120, 0, 1)
+    m2 = np.where(f > 280, np.minimum(m2, floor + np.where(firing, 14 - 9 * edge, 10 - 6.5 * edge)), m2)
+    deep = m2[(f > 30) & (f < 95)].max(); m2 = np.where((f > 95) & (f <= 280), np.minimum(m2, deep - 4 - 8 * np.log2(np.maximum(f, 95) / 95)), m2)
+    return np.fft.irfft(X * 10 ** (amount * (m2 - m) / 20), LEN)
 # The block radiates broadly rising noise; soften it before mixing with the intake.
 soft = butter(1, 1300, fs=RATE, output='sos'); body = butter(1, 5200, fs=RATE, output='sos')
 def rms(v): return np.sqrt((v ** 2).mean())
@@ -38,6 +50,8 @@ for i, rpm in enumerate(RPM):
         tail, air, block = (y[:, k] / rms(y[:, k]) for k in range(3))
         block = sosfiltfilt(soft, np.concatenate([block] * 3))[LEN:2 * LEN]; block /= rms(block); air = sosfiltfilt(body, np.concatenate([air] * 3))[LEN:2 * LEN]; air /= rms(air)
         inside = (.95 * air + .55 * block) if load else (.35 * air + .7 * block); inside = dewhistle(inside, cycles); inside /= rms(inside); tail = dewhistle(tail, cycles); tail /= rms(tail)
+        calm = float(np.interp(rpm, [1050, 2350], [1, .45 if not load else 0])) * (1 if not load else .6)
+        if calm: inside = settle(inside, cycles, calm); inside /= rms(inside); tail = settle(tail, cycles, calm); tail /= rms(tail)
         level = db(-21 + 8.5 * f) if load else db(-26 + 5 * f)
         for ch in (inside, tail): ch *= level / max(1, np.abs(ch).max() * level / .97)
         pcm.append(np.stack([inside, tail], 1)); meta.append([rpm, int(load), cycles])
