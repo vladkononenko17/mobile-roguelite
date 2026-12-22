@@ -2,7 +2,7 @@
 // in step with the crankshaft; wind, tyres, wipers and knocks are shaped noise that stays behind it.
 // The player's own music can be added and is played as if from the car's speakers.
 import { lerp } from "./track.ts";
-import type { Track } from "./stereo.ts";
+import { HALL, HOUSE, SLOW, fade, type Track } from "./stereo.ts";
 import type { Car, CarEvent } from "./physics.ts";
 import type { Mix } from "./save.ts";
 import map from "./engine-map.json";
@@ -89,7 +89,7 @@ export class Sound {
       if (c !== this.ctx || (c.state === "running" && c.currentTime > at) || spare.state !== "running") { void spare.close().catch(() => undefined); return; }
       this.stats.rebuilt++; c.onstatechange = null; void c.close().catch(() => undefined);
       this.g = {}; this.six = null; this.probe = null; this.record = null; this.sources = []; this.last = {}; this.live = false;
-      if (this.tape) { const src = this.music.currentSrc, from = this.music.currentTime, on = !this.music.paused; this.music.pause(); this.tape = null; this.music = this.player(); if (src) { this.music.src = src; this.music.currentTime = from; if (on) void this.music.play().catch(() => undefined); } }
+      if (this.tape) { const src = this.music.currentSrc, from = this.music.currentTime, on = !this.music.paused; this.music.pause(); this.tape = null; this.music = this.player(); if (src) { this.music.src = src; this.pace(); this.music.currentTime = from; if (on) void this.music.play().catch(() => undefined); } }
       void this.open(spare);
     }, 400);
   }
@@ -117,6 +117,8 @@ export class Sound {
     gain("near").connect(filter("nearLow", "highpass", 330, 0.8)).connect(filter("nearHigh", "lowpass", 1150, 0.55)).connect(this.master);
     gain("exhaust").connect(filter("tail", "lowpass", 420, 0.8)).connect(filter("boom", "peaking", 105, 1.1, 4)).connect(this.master);
     const hp = filter("musicLow", "highpass", 70), sh = filter("musicHigh", "highshelf", 4500, 0.7, -7); hp.connect(sh).connect(gain("music")).connect(this.master);
+    const hall = c.createBuffer(2, Math.floor(c.sampleRate * 3), c.sampleRate); for (let k = 0; k < 2; k++) { const d = hall.getChannelData(k); let low = 0; for (let i = 0; i < d.length; i++) { const t = i / c.sampleRate; low += ((Math.random() * 2 - 1) - low) * (0.12 + 0.4 * Math.exp(-t * 2)); d[i] = low * Math.exp(-t * 2.1) * Math.min(1, t * 40); } }
+    const room = c.createConvolver(); room.buffer = hall; this.g.music.connect(gain("hall")).connect(room).connect(this.master);
     if (c instanceof AudioContext) { this.tape ??= c.createMediaElementSource(this.music); this.tape.disconnect(); this.tape.connect(hp); }
     this.live = true;
     if (ready) try {
@@ -163,7 +165,7 @@ export class Sound {
     // Tyres on tar hum low and even; on dirt they rattle and spit gravel.
     if (G !== null) { set(this.g.roll.gain, Math.min(1, v / 24) * lerp(0.19, 0.26, G) * s); set(this.g.crunch.gain, Math.min(1, v / 14) * lerp(0.008, 0.05, G) * s * (1 + car.skid)); }
     set(this.f.roll.frequency, G === null ? 150 : lerp(210 + v * 5, 260, G)); set(this.f.crunch.frequency, G === null ? 1500 : lerp(900 + v * 12, 1900, G)); set(this.g.bank.gain, Math.min(1, car.bank * 1.4) * Math.min(1, v / 9) * 0.6 * s);
-    this.wiping += (wiper - this.wiping) * 0.4; set(this.g.wiper.gain, this.wiping * 0.045 * m.wipers, 0.02); const now = this.playing; set(this.g.music.gain, 0.55 * m.music * (now?.gain ?? 1)); if (now?.end && this.music.currentTime >= now.end) this.play(this.index + 1);
+    this.wiping += (wiper - this.wiping) * 0.4; set(this.g.wiper.gain, this.wiping * 0.045 * m.wipers, 0.02); const now = this.playing; { const last = now?.end || this.music.duration || 0, slow = this.slowed(); set(this.g.music.gain, 0.55 * m.music * (now?.gain ?? 1) * (now && now !== HOUSE ? fade(this.music.currentTime, last) : 1) * (slow ? 0.85 : 1), 0.05); set(this.g.hall.gain, slow ? HALL : 0); } if (now?.end && this.music.currentTime >= now.end) this.play(this.index + 1);
   }
   event(e: CarEvent) { if (this.live && this.ctx && !this.muted) this.knock(e, this.ctx.currentTime); }
   knock(e: CarEvent, t: number) {
@@ -180,9 +182,14 @@ export class Sound {
   play(i: number) {
     if (!this.tracks.length) return; this.index = (i + this.tracks.length) % this.tracks.length; const t = this.tracks[this.index];
     if (this.playing !== t) { this.playing = t; this.music.src = t.url; } else this.music.currentTime = 0;
+    this.pace();
     void this.music.play().catch(() => undefined); this.onTrack?.();
   }
   private playing: Track | null = null;
+  /** Own tracks can run slowed down; the game's tune plays as written. */
+  slow = true;
+  private slowed() { return this.slow && !!this.playing && this.playing !== HOUSE; }
+  pace() { const m = this.music as HTMLAudioElement & { webkitPreservesPitch?: boolean }; m.preservesPitch = false; if ("webkitPreservesPitch" in m) m.webkitPreservesPitch = false; m.defaultPlaybackRate = m.playbackRate = this.slowed() ? SLOW : 1; }
   resumeMusic() { if (!this.playing) this.play(Math.max(0, this.index)); else if (this.music.paused) void this.music.play().catch(() => undefined); }
   eject() { this.music.pause(); this.music.removeAttribute("src"); this.music.load(); for (const t of this.tracks) if (t.id) URL.revokeObjectURL(t.url); this.tracks = []; this.index = -1; this.playing = null; this.onTrack?.(); }
 }
