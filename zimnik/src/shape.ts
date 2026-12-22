@@ -28,13 +28,16 @@ export const LOOKS = {
 } satisfies Record<string, Look>;
 export type LookName = keyof typeof LOOKS;
 
-export function dress(g: THREE.BufferGeometry, look: LookName): THREE.BufferGeometry {
-  const q = g.index ? g.toNonIndexed() : g, n = q.getAttribute("position").count, L = LOOKS[look];
-  const a = new Float32Array(n * 4), b = new Float32Array(n * 4);
-  for (let i = 0; i < n; i++) { a.set(L.slice(0, 4), i * 4); b.set(L.slice(4), i * 4); }
-  q.setAttribute("aLook", new THREE.BufferAttribute(a, 4)); q.setAttribute("aGrain", new THREE.BufferAttribute(b, 4));
+/** Parts that take the colour of the trim instead of their own (see uTrim, uRoof in cabin.ts). */
+export type Tint = "trim" | "roof" | ((y: number, x: number) => boolean);
+export function dress(q: THREE.BufferGeometry, look: LookName, tint?: Tint): THREE.BufferGeometry {
+  const pos = q.getAttribute("position"), n = pos.count, L = LOOKS[look];
+  const a = new Float32Array(n * 4), b = new Float32Array(n * 4), t = new Float32Array(n);
+  for (let i = 0; i < n; i++) { a.set(L.slice(0, 4), i * 4); b.set(L.slice(4), i * 4); t[i] = !tint ? 0 : tint === "trim" ? 1 : tint === "roof" ? 2 : tint(pos.getY(i), pos.getX(i)) ? 1 : 0; }
+  q.setAttribute("aLook", new THREE.BufferAttribute(a, 4)); q.setAttribute("aGrain", new THREE.BufferAttribute(b, 4)); q.setAttribute("aTint", new THREE.BufferAttribute(t, 1));
   if (!q.getAttribute("uv")) q.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(n * 2), 2));
-  for (const k of Object.keys(q.attributes)) if (!["position", "normal", "uv", "aLook", "aGrain"].includes(k)) q.deleteAttribute(k);
+  if (!q.index) q.setIndex(Array.from({ length: n }, (_, i) => i));
+  for (const k of Object.keys(q.attributes)) if (!["position", "normal", "uv", "aLook", "aGrain", "aTint"].includes(k)) q.deleteAttribute(k);
   return q;
 }
 
@@ -80,9 +83,23 @@ export function place(g: THREE.BufferGeometry, x: number, y: number, z: number, 
   g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, "YXZ")), new THREE.Vector3(1, 1, 1)));
   return g;
 }
+/** Layers of the helper meshes: contact shadows, and the mask that keeps the road from being drawn behind the cabin. */
+export const AO_LAYER = 1, MASK_LAYER = 3;
 /** Collects dressed parts and merges them into one geometry. */
 export class Kit {
-  private parts: THREE.BufferGeometry[] = [];
-  add(g: THREE.BufferGeometry, look: LookName, m?: THREE.Matrix4) { const q = dress(g, look); if (m) q.applyMatrix4(m); this.parts.push(q); return this; }
-  mesh(mat: THREE.Material) { const g = mergeGeometries(this.parts)!; const m = new THREE.Mesh(g, mat); m.frustumCulled = false; m.layers.enable(1); return m; }
+  private parts: { g: THREE.BufferGeometry; look: LookName }[] = [];
+  add(g: THREE.BufferGeometry, look: LookName, m?: THREE.Matrix4, tint?: Tint) { const q = dress(g, look, tint); if (m) q.applyMatrix4(m); this.parts.push({ g: q, look }); return this; }
+  /** `eye`: triangles are stored nearest first, so what they hide is rejected before it is shaded. */
+  mesh(mat: THREE.Material, prints?: THREE.Material, eye?: THREE.Vector3) {
+    const group = new THREE.Group(), body = this.parts.filter(p => p.look !== "print"), flat = this.parts.filter(p => p.look === "print"), g = mergeGeometries(body.map(p => p.g))!, ix = g.index!.array, pos = g.getAttribute("position");
+    const part = new Uint8Array(ix.length / 3); let at = 0;                                              // 2: large enough to mask the road, 1: matters for contact shadows
+    for (const p of body) { p.g.computeBoundingSphere(); const n = p.g.index!.count / 3, r = p.g.boundingSphere!.radius; part.fill(p.look === "gap" || p.look === "thread" || r < 0.006 ? 0 : r > 0.12 ? 2 : 1, at, at + n); at += n; }
+    let order = Uint32Array.from({ length: part.length }, (_, i) => i);
+    if (eye) { const d = new Float32Array(part.length); for (let i = 0; i < d.length; i++) { const a = ix[i * 3], b = ix[i * 3 + 1], c = ix[i * 3 + 2]; d[i] = (pos.getX(a) + pos.getX(b) + pos.getX(c) - 3 * eye.x) ** 2 + (pos.getY(a) + pos.getY(b) + pos.getY(c) - 3 * eye.y) ** 2 + (pos.getZ(a) + pos.getZ(b) + pos.getZ(c) - 3 * eye.z) ** 2; } order = order.sort((a, b) => d[a] - d[b]); }
+    const pick = (least: number) => { const out: number[] = []; for (const t of order) if (part[t] >= least) out.push(ix[t * 3], ix[t * 3 + 1], ix[t * 3 + 2]); return new THREE.Uint32BufferAttribute(out, 1); };
+    const make = (index: THREE.BufferAttribute, m: THREE.Material, layer: number) => { const q = new THREE.BufferGeometry(); for (const k of Object.keys(g.attributes)) q.setAttribute(k, g.getAttribute(k)); q.setIndex(index); const o = new THREE.Mesh(q, m); o.frustumCulled = false; o.layers.set(layer); group.add(o); };
+    make(pick(0), mat, 0); make(pick(1), mat, AO_LAYER); make(pick(2), mat, MASK_LAYER);
+    if (flat.length) { const o = new THREE.Mesh(mergeGeometries(flat.map(p => p.g))!, prints ?? mat); o.frustumCulled = false; o.renderOrder = 1; group.add(o); }
+    return group;
+  }
 }

@@ -34,12 +34,17 @@ export function icons(list: string[], w: number, h: number, gain = 0.75, color =
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return new THREE.Mesh(new THREE.PlaneGeometry(w, h), glowMaterial(t, gain));
 }
 
-export function fitTrim(k: Kit, scene: THREE.Scene, stack: THREE.Matrix4, lit: THREE.Group, binnacle: { x: number; y: number; z: number }, skin: Record<"dash" | "console" | "left" | "right", THREE.BufferGeometry>) {
+export function fitTrim(k: Kit, scene: THREE.Scene, stack: THREE.Matrix4, lit: THREE.Group, binnacle: { x: number; y: number; z: number }, skin: Record<"dash" | "console" | "left" | "right", THREE.BufferGeometry>, rails: P3[][]) {
   // Seams and stitches are drawn roughly and then dropped onto the panel they belong to.
   const side = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), panels = { dash: new THREE.Mesh(skin.dash, side), console: new THREE.Mesh(skin.console, side), left: new THREE.Mesh(skin.left, side), right: new THREE.Mesh(skin.right, side) }, ray = new THREE.Raycaster();
   const drape = (on: keyof typeof panels, pts: P3[], dir: P3, lift = 0.0004, closed = false, dense = 5): P3[] => {
     const c = new THREE.CatmullRomCurve3(pts.map(V), closed, "centripetal"), n = pts.length * dense, d = V(dir).normalize();
     return Array.from({ length: closed ? n : n + 1 }, (_, i): P3 => { const p = c.getPoint(i / n); ray.set(p.clone().addScaledVector(d, -0.12), d); const h = ray.intersectObject(panels[on])[0]; const q = h ? h.point.addScaledVector(d, -lift) : p; return [q.x, q.y, q.z]; });
+  };
+  /** A frame standing on a panel: +z leaves the surface, +y runs along `along`. */
+  const mount = (on: keyof typeof panels, from: P3, dir: P3, along: P3, lift = 0): THREE.Matrix4 => {
+    const d = V(dir).normalize(); ray.set(V(from), d); const h = ray.intersectObject(panels[on])[0], at = h ? h.point : V(from), n = h ? h.face!.normal.clone() : d.clone().negate(); if (n.dot(d) > 0) n.negate();
+    const y = V(along).addScaledVector(n, -V(along).dot(n)).normalize(), x = new THREE.Vector3().crossVectors(y, n); return new THREE.Matrix4().makeBasis(x, y, n).setPosition(at.addScaledVector(n, lift));
   };
   const DOWN: P3 = [0, -1, 0], FWD: P3 = [0, 0, -1], top = (x: number, z: number) => drape("console", [[x, 0.8, z], [x, 0.8, z - 0.001]], DOWN, 0, false, 1)[0][1];
   const glow = (m: THREE.Mesh, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0) => { m.position.set(x, y, z); m.rotation.set(rx, ry, rz, "YXZ"); scene.add(m); };
@@ -87,27 +92,33 @@ export function fitTrim(k: Kit, scene: THREE.Scene, stack: THREE.Matrix4, lit: T
   [["FM", "AM", "CD", "<<", ">>"], ["MODE", "TONE", "SEL", "BC"]].forEach((col, c) => col.forEach((t, i) => { const m = icons([t], 0.0185, 0.0095, 0.75); m.position.set(c ? 0.111 : -0.107, 0.038 - i * 0.0152, 0.0306); lit.add(m); }));
   on(slab(0.25, 0.05, 0.012, 0.007), "wood", 0, -0.18, 0.02); on(slab(0.05, 0.006, 0.008, 0.002), "satin", 0, -0.166, 0.028);                                    // ashtray lid
 
+  for (const rail of rails) { const up = rail.slice(1).map(([x, y, z]): P3 => [x, y + 0.0126, z]); stitches(k, up, 0.0085); }
+
   // --- console: buttons by the lever, gate plate, cup holders, armrest ---
-  for (let i = 0; i < 5; i++) k.add(place(slab(0.021, 0.026, 0.008, 0.004), 0.02 + (i - 2) * 0.0245, top(0.02, -0.535) + 0.004, -0.535, -1.3), "plastic");
-  glow(icons(["seat", "slip", "park", "!▲", "seat"].map(q => (q === "!▲" ? "!P" : q)), 0.118, 0.012, 0.7), 0.02, top(0.02, -0.535) + 0.0092, -0.533, -1.3);
-  k.add(tube(ring(0.13, 0.24, 0.02).map(([x, y]): P3 => [0.02 + x, 0.7462, -0.4 - y]), 0.0014, 70, 6, true), "satin"); label("gate", 0.042, 0.042, 0.02, 0.7475, -0.325, -1.5);
-  for (let i = 0; i < 6; i++) k.add(new THREE.TorusGeometry(0.052 - i * 0.0075, 0.0052, 8, 30).rotateX(1.5708).translate(0.02, 0.748 + i * 0.008, -0.4), "soft");                           // gaiter folds
-  for (const x of [-0.035, 0.07]) { const y = top(x, -0.2); k.add(new THREE.CylinderGeometry(0.036, 0.036, 0.002, 30).translate(x, y + 0.001, -0.2), "gap"); k.add(new THREE.TorusGeometry(0.0375, 0.0026, 8, 44).rotateX(1.5708).translate(x, y + 0.002, -0.2), "satin"); }
-  k.add(place(slab(0.17, 0.3, 0.07, 0.03, 3), 0.03, 0.81, 0.18, -1.5), "leather"); stitches(k, ring(0.15, 0.28, 0.03).map(([x, y]): P3 => [0.03 + x, 0.847 - y * 0.07, 0.18 - y]), 0.0075, "thread", true);
+  const bar = mount("console", [0.02, 1, -0.553], DOWN, [0, 0, -1]); k.add(slab(0.134, 0.034, 0.008, 0.008), "gloss", bar);
+  for (let i = 0; i < 5; i++) k.add(slab(0.0225, 0.025, 0.008, 0.003).translate((i - 2) * 0.0245, 0, 0.0045), "plastic", bar);
+  const row = icons(["seat", "slip", "park", "!P", "seat"], 0.118, 0.0115, 0.7); row.applyMatrix4(new THREE.Matrix4().makeTranslation(0, 0, 0.0088).premultiply(bar)); scene.add(row);
+  const pa = top(0.02, -0.515), pb = top(0.02, -0.285), py = Math.max((pa + pb) / 2, top(0.02, -0.4), ...[-0.46, -0.34].map(z => top(0.02, z))) + 0.0035, tilt = -Math.PI / 2 + Math.atan((pa - pb) / 0.23), plate = new THREE.Matrix4().makeRotationX(tilt).setPosition(0.02, py, -0.4);
+  k.add(slab(0.128, 0.232, 0.014, 0.02), "wood", plate);
+  k.add(tube(ring(0.13, 0.234, 0.021, 0.0062), 0.0016, 70, 6, true), "satin", plate); k.add(print("gate", 0.036, 0.036).translate(0.038, -0.085, 0.0076), "print", plate);
+  for (let i = 0; i < 6; i++) k.add(new THREE.TorusGeometry(0.052 - i * 0.0075, 0.0052, 8, 30).rotateX(1.5708).translate(0.02, py + 0.006 + i * 0.008, -0.4), "soft");                           // gaiter folds
+  for (const x of [-0.035, 0.07]) { const cup = mount("console", [x, 1, -0.2], DOWN, [0, 0, -1], 0.0042); k.add(new THREE.CircleGeometry(0.037, 36), "gap", cup); k.add(new THREE.RingGeometry(0.029, 0.0372, 36).translate(0, 0, 0.0003), "rubber", cup); k.add(new THREE.TorusGeometry(0.0378, 0.0028, 8, 44), "satin", cup); }
+  k.add(place(slab(0.17, 0.3, 0.07, 0.03, 3), 0.03, 0.81, 0.18, -1.5), "leather", undefined, "trim"); stitches(k, ring(0.15, 0.28, 0.03).map(([x, y]): P3 => [0.03 + x, 0.847 - y * 0.07, 0.18 - y]), 0.0075, "thread", true);
 
   // --- doors ---
   for (const s of [-1, 1]) {
     const m = (p: P3[]): P3[] => p.map(([x, y, z]) => [x * s, y, z]), ry = -s * 1.5708;
-    k.add(place(slab(0.13, 0.13, 0.006, 0.064, 2), s * 0.687, 0.735, -0.5, 0, ry), "grille"); k.add(place(new THREE.TorusGeometry(0.066, 0.0028, 8, 44), s * 0.6845, 0.735, -0.5, 0, ry), "plastic");
+    const sp = mount(s < 0 ? "left" : "right", [s * 0.4, 0.665, -0.52], [s, 0, 0], [0, 1, 0], 0.007); k.add(slab(0.128, 0.128, 0.008, 0.063, 2), "grille", sp); k.add(new THREE.TorusGeometry(0.065, 0.0034, 8, 48), "plastic", sp);
     stitches(k, drape(s < 0 ? "left" : "right", m(Array.from({ length: 16 }, (_, i): P3 => [0.69, 1.046, -0.92 + i * 0.12])), [s, 0, 0], 0.0006, false, 2));                                                                                      // top roll
     k.add(tube(m([[0.6885, 0.975, -0.62], [0.6885, 0.975, 0.38]]), 0.0016, 4, 6), "chrome"); k.add(tube(m([[0.6885, 0.935, -0.62], [0.6885, 0.935, 0.38]]), 0.0016, 4, 6), "chrome");
     stitches(k, drape(s < 0 ? "left" : "right", m([[0.64, 0.9, -0.36], [0.636, 0.9, -0.1], [0.64, 0.9, 0.3]]), DOWN, 0.0006));
-    k.add(tube(m([[0.6765, 0.62, -0.75], [0.655, 0.63, -0.45], [0.655, 0.63, 0.1], [0.6765, 0.62, 0.35]]), 0.012, 24, 8), "vinyl"); seam(k, drape(s < 0 ? "left" : "right", m([[0.68, 0.915, -0.9], [0.68, 0.905, -0.6], [0.66, 0.9, -0.3], [0.66, 0.9, 0.3]]), [s, 0, 0], 0), 0.0013);
+    k.add(tube(m([[0.72, 0.53, -0.82], [0.672, 0.545, -0.74], [0.652, 0.55, -0.45], [0.652, 0.55, 0.1], [0.672, 0.545, 0.34], [0.72, 0.53, 0.42]]), 0.012, 34, 8), "vinyl", undefined, "trim"); seam(k, drape(s < 0 ? "left" : "right", m([[0.68, 0.915, -0.9], [0.68, 0.905, -0.6], [0.66, 0.9, -0.3], [0.66, 0.9, 0.3]]), [s, 0, 0], 0), 0.0013);
     k.add(place(new THREE.CylinderGeometry(0.0045, 0.0055, 0.026, 12), s * 0.712, 1.075, 0.12), "plastic"); k.add(place(slab(0.05, 0.018, 0.004, 0.004), s * 0.688, 0.6, 0.4, 0, ry), "red");
     // Window switches on the armrest.
-    const sx = s * 0.642, n = s < 0 ? 4 : 1; k.add(place(slab(0.058, 0.02 + n * 0.028, 0.008, 0.008), sx, 0.8785, -0.42 + n * 0.012, -1.5708), "gloss");
-    for (let i = 0; i < n; i++) k.add(place(slab(0.021, 0.024, 0.009, 0.004), sx + (n > 1 ? (i % 2 ? 0.013 : -0.013) : 0), 0.885, -0.42 + n * 0.012 - 0.02 + (n > 1 ? Math.floor(i / 2) * 0.034 : 0.02), -1.42), "plastic");
-    if (s < 0) { glow(icons(["window", "window"], 0.046, 0.011, 0.6), sx, 0.8905, -0.398, -1.45); k.add(new THREE.CylinderGeometry(0.0095, 0.011, 0.012, 22).translate(sx, 0.888, -0.462), "leather"); glow(icons(["lock"], 0.013, 0.011, 0.6), sx, 0.8842, -0.332, -1.5708); }
+    const n = s < 0 ? 4 : 1, sill = mount(s < 0 ? "left" : "right", [s * 0.643, 1, n > 1 ? -0.44 : -0.42], DOWN, [0, 0, -1], 0.002), keyAt = (x: number, y: number, z: number) => new THREE.Matrix4().makeTranslation(x, y, z).premultiply(sill);
+    k.add(slab(0.05, n > 1 ? 0.128 : 0.046, 0.009, 0.009, 3), "gloss", sill); k.add(tube(ring(0.0505, n > 1 ? 0.1285 : 0.0465, 0.0095, 0.0025), 0.0009, 50, 5, true), "satin", sill);
+    for (let i = 0; i < n; i++) k.add(slab(0.0195, 0.026, 0.009, 0.004).rotateX(-0.12).translate(n > 1 ? (i % 2 ? 0.0115 : -0.0115) : 0, n > 1 ? 0.002 - Math.floor(i / 2) * 0.034 : 0, 0.0062), "plastic", sill);
+    if (s < 0) { const w = icons(["window", "window"], 0.044, 0.0095, 0.6); w.applyMatrix4(keyAt(0, 0.0215, 0.0049)); scene.add(w); k.add(new THREE.CylinderGeometry(0.0085, 0.0098, 0.011, 24).rotateX(1.5708).translate(0, 0.045, 0.009), "leather", sill); const l = icons(["lock"], 0.013, 0.0095, 0.6); l.applyMatrix4(keyAt(0, -0.053, 0.0049)); scene.add(l); }
     // Belts, height adjusters, grab handles, coat hooks.
     k.add(loft([[0.606, 1.42, 0.345], [0.62, 1.2, 0.38], [0.6, 0.95, 0.43], [0.63, 0.55, 0.42]].map(([x, y, z]): P3[] => [[s * x, y, z - 0.023], [s * x, y, z + 0.023]]), [0, 1, 0]), "belt"); k.add(place(slab(0.036, 0.085, 0.016, 0.01), s * 0.618, 1.4, 0.35, 0, ry), "plastic");
     k.add(tube(m([[0.572, 1.525, -0.12], [0.548, 1.495, -0.09], [0.548, 1.495, 0.09], [0.572, 1.525, 0.12]]), 0.0085, 24, 8), "soft");
@@ -117,7 +128,7 @@ export function fitTrim(k: Kit, scene: THREE.Scene, stack: THREE.Matrix4, lit: T
   }
 
   // --- roof: sunroof frame, map lights, microphone, mirror foot with the rain sensor ---
-  k.add(tube(ring(0.72, 0.5, 0.05).map(([x, y]): P3 => [x, 1.566, 0.08 + y]), 0.008, 80, 8, true), "plastic"); k.add(place(slab(0.7, 0.48, 0.004, 0.04), 0, 1.571, 0.08, 1.5708), "cloth");
+  k.add(tube(ring(0.72, 0.5, 0.05).map(([x, y]): P3 => [x, 1.566, 0.08 + y]), 0.008, 80, 8, true), "plastic"); k.add(place(slab(0.7, 0.48, 0.004, 0.04), 0, 1.571, 0.08, 1.5708), "cloth", undefined, "roof");
   for (const x of [-0.045, 0.045]) k.add(place(slab(0.05, 0.034, 0.004, 0.008), x, 1.5045, -0.385, 1.79), "gloss");
   glow(icons(["lamp", "roof", "lamp"], 0.13, 0.014, 0.55), 0, 1.4985, -0.432, 1.79);
   k.add(place(slab(0.07, 0.085, 0.022, 0.02, 3), 0.002, 1.438, -0.606, 0.72), "plastic");
@@ -129,10 +140,13 @@ export function fitTrim(k: Kit, scene: THREE.Scene, stack: THREE.Matrix4, lit: T
   for (const x of [-0.38, 0.4]) { k.add(place(slab(0.44, 0.52, 0.012, 0.03), x, 0.25, -0.38, -1.5), "mat"); stitches(k, ring(0.42, 0.5, 0.03).map(([a, b]): P3 => [x + a, 0.259 - b * 0.07, -0.38 - b]), 0.011, "thread", true); }
 
   // --- passenger seat: cushions, bolsters, pleats ---
-  const pad = (rows: P3[][], look: LookName) => k.add(loft(rows, [0.37, 1.3, -0.3]), look);
-  const sect = (y: number, z: number, w: number, t: number): P3[] => smooth([[0.37 - w, y - t, z + t], [0.37 - w - 0.012, y, z], [0.37 - w + 0.045, y + 0.03, z - 0.03], [0.37 - w + 0.1, y + 0.004, z - 0.006], [0.37, y, z], [0.37 + w - 0.1, y + 0.004, z - 0.006], [0.37 + w - 0.045, y + 0.03, z - 0.03], [0.37 + w + 0.012, y, z], [0.37 + w, y - t, z + t]], 34);
-  pad([[0.66, -0.3], [0.7, -0.27], [0.705, -0.15], [0.69, 0.02], [0.68, 0.14]].map(([y, z]) => sect(y, z, 0.25, 0.05)), "leather");
-  pad([[0.7, 0.14], [0.85, 0.2], [1.0, 0.25], [1.15, 0.3], [1.25, 0.34], [1.27, 0.37]].map(([y, z], i) => sect(y, z, 0.25 - i * 0.008, 0.05)), "leather");
+  const pad = (rows: P3[][], look: LookName) => { const g = loft(rows, [0.37, 1.3, -0.3]), m = new THREE.Mesh(g.clone(), side); k.add(g, look, undefined, "trim"); return m; };
+  const sect = (y: number, z: number, w: number, t: number, u = 1): P3[] => smooth([[0.37 - w, y - t, z + t], [0.37 - w - 0.012, y, z], [0.37 - w + 0.042, y + 0.042 * u, z - 0.042 * (1.2 - u)], [0.37 - w + 0.105, y + 0.003, z - 0.004], [0.37, y, z], [0.37 + w - 0.105, y + 0.003, z - 0.004], [0.37 + w - 0.042, y + 0.042 * u, z - 0.042 * (1.2 - u)], [0.37 + w + 0.012, y, z], [0.37 + w, y - t, z + t]], 34);
+  const cushion = pad([[0.62, -0.31], [0.665, -0.305], [0.7, -0.27], [0.705, -0.15], [0.69, 0.02], [0.68, 0.14]].map(([y, z]) => sect(y, z, 0.25, 0.05)), "leather");
+  pad([[0.7, 0.14], [0.85, 0.2], [1.0, 0.25], [1.15, 0.3], [1.25, 0.34], [1.27, 0.37]].map(([y, z], i) => sect(y, z, 0.25 - i * 0.008, 0.05, 0.25)), "leather");
+  const lie = (pts: P3[], lift: number): P3[] => pts.map(p => { ray.set(V([p[0], p[1] + 0.2, p[2]]), V(DOWN)); const h = ray.intersectObject(cushion)[0]; return h ? [p[0], h.point.y + lift, p[2]] : p; });
+  for (let i = 0; i < 5; i++) seam(k, lie(Array.from({ length: 9 }, (_, j): P3 => [0.252 + j * 0.0295, 0.72, -0.235 + i * 0.075]), 0), 0.0011);
+  for (const s of [-1, 1]) { const line = lie(Array.from({ length: 9 }, (_, j): P3 => [0.37 + s * 0.126, 0.72, -0.265 + j * 0.045]), 0.0002); seam(k, line, 0.0011); stitches(k, line.map(([x, y, z]): P3 => [x + s * 0.006, y + 0.001, z]), 0.0085); }
   for (let i = 0; i < 6; i++) { const y = 0.8 + i * 0.075, z = 0.176 + i * 0.026; seam(k, [[0.26, y, z - 0.002], [0.37, y, z - 0.004], [0.48, y, z - 0.002]], 0.0016); }
   for (const s of [-1, 1]) { stitches(k, [[0.37 + s * 0.135, 0.72, 0.135], [0.37 + s * 0.135, 1.0, 0.243], [0.37 + s * 0.125, 1.22, 0.32]], 0.0085); k.add(tube([[0.37 + s * 0.05, 1.25, 0.37], [0.37 + s * 0.05, 1.34, 0.39]], 0.0065, 4, 8), "chrome"); }
 }

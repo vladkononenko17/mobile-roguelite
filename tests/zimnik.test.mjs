@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Track, SECTOR, SPRINT_LENGTH, HALF_ROAD } from '../zimnik/src/track.ts';
 import { Autumn, DECK, GOAL, SHORE } from '../zimnik/src/autumn.ts';
 import { fade, survey, title } from '../zimnik/src/stereo.ts';
+import { Pace } from '../zimnik/src/pace.ts';
 import { Car, FLAT, STEP, surfaceOf } from '../zimnik/src/physics.ts';
 
 const idle = { steer: 0, throttle: 0, brake: 0, handbrake: 0, digital: true, assist: true };
@@ -82,4 +83,13 @@ test('the stereo levels quiet recordings and stops before a loud closing jingle'
   assert.equal(survey(song, 0.25).end, 0); assert.equal(survey([0, 0], 0.25).gain, 1);
   assert.equal(fade(20, 43), 1); assert.ok(fade(0, 43) < 0.2 && fade(42.9, 43) < 0.1 && fade(50, 43) === 0); assert.equal(fade(20, 0), 1);
   assert.equal(title('5cc0e7b1-v1c044g50000dac46uvog65p5f0q4j80.mp4', 2), 'Трек 2'); assert.equal(title('Моя пісня.mp3', 1), 'Моя пісня');
+});
+
+test('automatic resolution backs off, recovers, and leaves a capped phone alone', () => {
+  const run = (p, seconds, cost) => { let t = 0; while (t < seconds) { const dt = cost(p.scale); p.frame(dt); t += dt; } return p.scale; };
+  assert.equal(run(new Pace(), 30, () => 1 / 60), 1);
+  const heavy = new Pace(), slow = s => Math.max(1 / 60, 0.034 * s * s); assert.ok(run(heavy, 30, slow) < 0.9, 'a slow GPU gets a smaller picture'); assert.ok(1 / slow(heavy.scale) > 43);
+  assert.ok(run(heavy, 60, () => 1 / 60) > 0.85, 'and a sharp one again when the road gets easier');
+  assert.ok(run(new Pace(), 20, () => 1 / 30) >= 0.95, 'battery saver: 30 frames whatever we draw');
+  const spike = new Pace(); let n = 0; run(spike, 30, () => (n++ % 60 ? 1 / 60 : 0.09)); assert.equal(spike.scale, 1, 'single long frames do not matter');
 });

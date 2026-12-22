@@ -9,8 +9,8 @@ import { DECK, GOAL, POLE_STEP, SHORE, STOPS, SUNFLOWERS, VILLAGE, WATER, poleAt
 import { clamp, hash, lerp, step01, type Tree } from "./track.ts";
 import type { Car } from "./physics.ts";
 
-const HALF = [0, 0.3, 0.55, 0.8, 1.05, 1.35, 1.8, 2.3, 2.9, 3.4, 3.8, 4.1, 4.4, 4.75, 5.1, 5.6, 6.3, 7.1, 7.9, 9, 10.5, 13, 17, 23, 32, 46, 66, 95, 140, 210, 320, 480, 720];
-const FAR = [0, 2.2, 3.8, 4.3, 5.2, 7.6, 11, 18, 32, 56, 95, 150, 230, 340, 500, 740, 1100];
+const HALF = [0, 0.3, 0.55, 0.8, 1.05, 1.35, 1.8, 2.3, 2.9, 3.4, 3.8, 4.1, 4.4, 4.75, 5.1, 5.6, 6.3, 7.1, 7.9, 9, 10.5, 13, 17, 23, 32, 46, 66, 95, 140, 210, 320, 480, 720, 1200, 2400];
+const FAR = [0, 2.2, 3.8, 4.3, 5.2, 7.6, 11, 18, 32, 56, 95, 150, 230, 340, 500, 740, 1100, 1700, 2800];
 const both = (h: number[]) => [...h.slice(1).map(v => -v).reverse(), ...h];
 interface Grid { offs: number[]; step: number; rows: number }
 const NEAR_GRID: Grid = { offs: both(HALF), step: 1, rows: 32 }, FAR_GRID: Grid = { offs: both(FAR), step: 10, rows: 16 };
@@ -21,8 +21,8 @@ const HOURS: { p: number; e: number; c: number[][] }[] = [
   { p: 0, e: 11, c: [[2.9, 2.0, 1.12], [0.17, 0.225, 0.32], [0.42, 0.385, 0.34], [0.55, 0.34, 0.18], [0.075, 0.058, 0.038]] },
   { p: 0.42, e: 7, c: [[2.9, 1.72, 0.8], [0.15, 0.195, 0.285], [0.42, 0.34, 0.27], [0.8, 0.41, 0.18], [0.07, 0.05, 0.03]] },
   { p: 0.72, e: 3, c: [[2.5, 1.12, 0.4], [0.11, 0.14, 0.225], [0.33, 0.235, 0.185], [1.05, 0.42, 0.15], [0.05, 0.034, 0.022]] },
-  { p: 0.88, e: 0.4, c: [[0.9, 0.3, 0.09], [0.058, 0.08, 0.125], [0.165, 0.125, 0.105], [0.7, 0.265, 0.09], [0.034, 0.026, 0.02]] },
-  { p: 1, e: -3, c: [[0, 0, 0], [0.02, 0.031, 0.055], [0.05, 0.048, 0.052], [0.19, 0.076, 0.032], [0.012, 0.011, 0.01]] },
+  { p: 0.88, e: 0.4, c: [[0.9, 0.3, 0.09], [0.06, 0.08, 0.108], [0.165, 0.125, 0.105], [0.7, 0.265, 0.09], [0.034, 0.026, 0.02]] },
+  { p: 1, e: -3, c: [[0, 0, 0], [0.021, 0.031, 0.047], [0.05, 0.048, 0.052], [0.19, 0.076, 0.032], [0.012, 0.011, 0.01]] },
 ];
 const AZIMUTH = [-0.52, -0.85];
 
@@ -62,7 +62,7 @@ export class Steppe {
 
   constructor(renderer: THREE.WebGLRenderer, light: boolean, noise: THREE.Texture) {
     this.light = light; this.noise = noise; this.reach = light ? 46 : 62;
-    this.ground = this.groundMaterial(false); this.distantGround = this.groundMaterial(true);
+    this.ground = this.groundMaterial(false); this.distantGround = this.groundMaterial(true); this.distantGround.polygonOffset = true; this.distantGround.polygonOffsetFactor = 3; this.distantGround.polygonOffsetUnits = 24;
     this.forest = new Forest(renderer, light, autumnKit(light));
     this.group.add(this.forest.group, this.fixed, this.sky());
     this.tufts = this.makeTufts(); this.leaves = this.makeLeaves(light ? 120 : 260);
@@ -72,7 +72,7 @@ export class Steppe {
     this.wires = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(new Float32Array(30 * 3 * 8 * 2 * 3), 3)), this.wireMaterial()); this.wires.frustumCulled = false;
     this.crows = this.makeCrows();
     this.group.add(this.tufts, this.leaves, this.poles, this.wires, this.crows);
-    const size = light ? 1024 : 2048; this.shadowRt = new THREE.WebGLRenderTarget(size, size, { depthTexture: new THREE.DepthTexture(size, size, THREE.UnsignedIntType), minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+    const size = light ? 768 : 2048; this.shadowRt = new THREE.WebGLRenderTarget(size, size, { depthTexture: new THREE.DepthTexture(size, size, THREE.UnsignedIntType), minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
     this.sunCam.layers.set(2); this.sunCam.matrixAutoUpdate = false;
   }
 
@@ -109,13 +109,13 @@ export class Steppe {
           vec3 lc=mix(vec3(.62,.36,.07),vec3(.36,.15,.045),lr.a); lc=mix(lc,vec3(.70,.52,.13),step(.62,tx((li+.5)/64.+.33).a)); float nearLeaf=1.-smoothstep(9.,26.,t); alb=mix(alb,lc,max(leaf*nearLeaf,heap*.33*(1.-nearLeaf)));
           // --- relief and light ---
           vec3 n=normalize(vN); float amp=close*mix(.55,.20,road*(1.-dirt)); vec2 e=vec2(.03,0.); float h0=tx(q*vec2(.6,.5)).b+f.a*.25, hx=tx((q+e.xy)*vec2(.6,.5)).b+tx((q+e.xy)*1.7).a*.25, hz=tx((q+e.yx)*vec2(.6,.5)).b+tx((q+e.yx)*1.7).a*.25; n=normalize(n+vec3(-(hx-h0),0.,(hz-h0))*amp*1.5);
-          float wet=smoothstep(.34,.62,vRoad.w+(b.g-.5)*.42)*road; alb*=1.-.45*smoothstep(.05,.4,vRoad.w)*road;
+          float wet=smoothstep(.32,.74,vRoad.w+(b.g-.5)*.42)*road; alb*=1.-.45*smoothstep(.05,.4,vRoad.w)*road;
           vec3 day=lampLight(vP,n,.12,1.), head=headLight(vP,n,.05), c=alb*(AMBIENT*2.+day+head);
           // Low light skims off tar and mud; puddles hold the sky.
           vec3 wn=normalize(mix(n,vec3((tx(q*.21+uTime*.013).g-.5)*.03,1.,(tx(q*.21-uTime*.011).r-.5)*.03),wet)); float nv=max(.0,dot(wn,v)), fr=.02+.98*pow(1.-nv,5.); vec3 r=reflect(-v,wn); r.y=abs(r.y);
           vec3 sky=skyCol(r)*uDay; float vis=uSunCol.x>.01?sunHere(vP):0.; float tall=smoothstep(.0,.10,r.y); sky*=mix(.35,1.,tall);
           vec3 hv=normalize(uSun+v); float nh=max(0.,dot(wn,hv)); vec3 glint=uSunCol*vis*uDay*(pow(nh,mix(38.,900.,wet))*mix(.10,9.,wet));
-          c=mix(c+(sky*fr*glossy+glint*glossy*fr*4.),alb*.35*(day+head)+sky*(fr*.94+.05)+glint*fr,wet);
+          c=mix(c+(sky*fr*glossy+glint*glossy*fr*4.),alb*.45*(day+head)+sky*(fr*.62+.03)+glint*fr,wet);
           if(uLampOn>.5) for(int i=0;i<LAMPS;i++){ vec3 lv=uLampPos[i]-vP; float d2=dot(lv,lv); vec3 hh=normalize(lv/sqrt(d2)+v); c+=uLampCol[i]/(d2+3.)*pow(max(0.,dot(wn,hh)),mix(40.,300.,wet))*road*mix(.10,2.5,wet)*fr*6.; }
           gl_FragColor=vec4(fogged(c,vP),1.);
         }`,
@@ -290,7 +290,7 @@ export class Steppe {
     const run = (list: Patch[], spare: Patch[], a: number, b: number, G: Grid, m: THREE.Material, n: number) => { const keep = list.filter(t => { if (t.at >= a && t.at <= b) return true; t.mesh.visible = false; spare.push(t); return false; }); for (let i = a; i <= b && n > 0; i++) if (!keep.some(t => t.at === i)) { const t = spare.pop() ?? this.patch(G, m); this.fill(t, i, G); keep.push(t); n--; } return keep; };
     const a = Math.floor((s - 40) / 32), b = Math.floor((s + (this.light ? 130 : 190)) / 32);
     this.near = run(this.near, this.spareNear, a, b, NEAR_GRID, this.ground, budget); this.far = run(this.far, this.spareFar, Math.floor((s - 420) / 160), Math.floor((s + 1450) / 160), FAR_GRID, this.distantGround, budget > 9 ? 99 : 1);
-    let e = a; while (this.near.some(t => t.at === e)) e++; this.cut.value.set(-(e * 32) + oz, -(a * 32) + oz);
+    let e = a; while (this.near.some(t => t.at === e)) e++; this.cut.value.set(-(e * 32) + oz + 31, -(a * 32) + oz - 31);                     // the coarse ground runs a tile under the fine one, or the sky shows through the seam
   }
 
   reset(track: Autumn) {
@@ -334,8 +334,8 @@ export class Steppe {
   /** Depth of everything that casts a shadow, seen from the sun, around the stretch of road ahead. */
   shade(renderer: THREE.WebGLRenderer, scene: THREE.Scene, car: Car, ox: number, os: number, oh: number) {
     const d = lights.uSun.value, on = lights.uSunCol.value.x > 0.05 && d.y > 0.004; if (!on) { lights.uShadowOn.value = 0; return; }
-    // On phones every other frame is enough, as long as the world origin has not moved.
-    const origin = `${ox}|${os}|${oh}`; if (this.light && this.skip++ % 2 && origin === this.shadowKey) return; this.shadowKey = origin; lights.uShadowOn.value = 0;
+    // On phones every third frame is enough, as long as the world origin has not moved.
+    const origin = `${ox}|${os}|${oh}`; if (this.light && this.skip++ % 3 && origin === this.shadowKey) return; this.shadowKey = origin; lights.uShadowOn.value = 0;
     const R = this.reach, size = this.shadowRt.width, dir = d.clone(), right = new THREE.Vector3(0, 1, 0).cross(dir).normalize(), up = dir.clone().cross(right).normalize(), hy = R * dir.y + 6;
     const c = new THREE.Vector3(car.x - ox + Math.sin(car.yaw) * R * 0.72, this.track.height(car.s + R * 0.7) - oh, -(car.s - os) - Math.cos(car.yaw) * R * 0.72), a = c.dot(right), b = c.dot(up), qx = (2 * R) / size, qy = (2 * hy) / size; c.addScaledVector(right, Math.round(a / qx) * qx - a).addScaledVector(up, Math.round(b / qy) * qy - b);
     const cam = this.sunCam; cam.left = -R; cam.right = R; cam.top = hy; cam.bottom = -hy; cam.near = 0; cam.far = 420; cam.updateProjectionMatrix(); cam.matrix.makeBasis(right, up, dir).setPosition(c.addScaledVector(dir, 210)); cam.matrixWorld.copy(cam.matrix); cam.matrixWorldInverse.copy(cam.matrixWorld).invert(); cam.matrixWorldAutoUpdate = false;

@@ -144,10 +144,11 @@ void main() {
   vec3 n = normalize(vN); vec3 v = normalize(uEye-vP);
   if (dot(n,v)<-.2) n = normalize(n+v*.7);
   float canopy = mix(1.,.16,vDeep);
-  if (uDay>.001) col *= .62+.55*vIn;
+  if (uDay>.001) { // depth inside the crown, and a dapple of single leaves that fades with distance
+    col *= .58+.56*vIn; float d = length(uEye-vP); vec2 q = vUv*vec2(330.,290.); float dap = sin(q.x+sin(q.y*.71)*2.1)*sin(q.y+sin(q.x*.63)*1.9); col *= 1.+.26*dap*(1.-smoothstep(14.,60.,d)); }
   vec3 e = AMBIENT*1.5+lampLight(vP,n,.45+.25*snow,canopy)+headLight(vP,n,.55)*mix(1.,.55,vDeep);
   if (uDay>.001) { // autumn leaves: a tint for each tree, and sunlight that shines through them
-    float leaf = smoothstep(.10,.32,col.r-col.b); col *= mix(vec3(1.),mix(vec3(.82,.80,.74),vec3(.70,.50,.36),vTint),leaf);
+    float leaf = smoothstep(.10,.32,col.r-col.b); col *= mix(vec3(1.),mix(vec3(.82,.80,.74),vec3(.70,.50,.36),vTint),leaf); col = mix(col,vec3(dot(col,vec3(.4,.5,.1))),leaf*.22);
     e += uDay*uSunCol*(leaf*.6*pow(max(0.,dot(-v,uSun)),3.)*sunHere(vP)); }
   gl_FragColor = vec4(fogged(min(col,vec3(.92))*e,vP),1.);
 }`;
