@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Track, SECTOR, SPRINT_LENGTH, HALF_ROAD } from '../zimnik/src/track.ts';
+import { Autumn, DECK, GOAL, SHORE } from '../zimnik/src/autumn.ts';
 import { Car, FLAT, STEP, surfaceOf } from '../zimnik/src/physics.ts';
 
 const idle = { steer: 0, throttle: 0, brake: 0, handbrake: 0, digital: true, assist: true };
@@ -57,4 +58,19 @@ test('a steady driver finishes the sprint and long rallies', () => {
   let through = 0;
   for (let seed = 1; seed <= 8; seed++) { const road = new Track(seed * 104729, 'rally'), c = new Car(surfaceOf(road), 6); for (let i = 0; i < 400 / STEP && !c.crashed && c.s < 4000; i++) c.advance(pilot(c, road)); if (c.s >= 4000) through++; else console.log('seed', seed, 'stopped at', c.s.toFixed(0), c.crashed, c.speed.toFixed(1), (c.x - road.x(c.s)).toFixed(1)); }
   assert.ok(through >= 7, `${through} of 8 rallies driven to 4 km`);
+});
+
+test('the autumn road leads to the ferry and stays clear of trees and props', () => {
+  const t = new Autumn(); assert.ok(t.length > 6000 && t.length < 7200, `${t.length} m`);
+  for (let s = 1; s < GOAL; s += 1) { assert.ok(Math.abs(t.x(s) - t.x(s - 1)) < 0.6); assert.ok(Math.abs(t.height(s) - t.height(s - 1)) < 0.12, `step at ${s}`); }
+  for (let c = 0; c < 815; c++) for (const k of t.trees(c)) if (k.s < SHORE - 10) assert.ok(Math.abs(k.off) > t.edge(k.s, Math.sign(k.off)) + 1, `obstacle at ${k.s}`);
+  assert.ok(t.bed(SHORE + 60, 0) < -5 && t.relief(DECK[0] + 10, 2) === 0, 'river below, deck above');
+  const car = new Car(surfaceOf(t), 6); let time = 0;
+  while (car.s < GOAL && time < 500 && !car.crashed) {
+    const ahead = 6 + car.speed * 0.55, dx = t.x(car.s + ahead) - car.x, kmh = car.speed * 3.6; let v = 140;
+    for (let d = 0; d < 160; d += 8) { const b = t.bendAt(car.s + d); if (b) v = Math.min(v, b.advice * 0.95 + d * 0.42); }
+    if (car.s > 6250) v = Math.min(v, 30 + Math.max(0, 6420 - car.s) * 0.4);
+    car.advance({ ...idle, digital: false, steer: (Math.atan2(dx, ahead) - car.yaw) * 3.2 - car.r * 0.25 + car.beta * 0.6, throttle: kmh < v ? 1 : 0, brake: kmh > v + 6 ? 0.8 : 0 }); time += STEP;
+  }
+  assert.ok(!car.crashed && time > 200 && time < 400, `ferry reached in ${time.toFixed(0)} s at ${car.s.toFixed(0)}`);
 });

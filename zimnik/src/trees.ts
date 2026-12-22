@@ -5,7 +5,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { GLSL_LIGHT, lights } from "./light.ts";
 import type { Track, Tree } from "./track.ts";
 
-const rng = (seed: number) => () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+export const rng = (seed: number) => () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
 
 /** Atlas: left half – boughs from above, right half – hanging side view; bottom strip – bark. */
 function paintBoughs(): THREE.CanvasTexture {
@@ -65,9 +65,9 @@ function paintBoughs(): THREE.CanvasTexture {
   return t;
 }
 
-interface Soup { p: number[]; n: number[]; uv: number[]; ix: number[] }
-const soup = (): Soup => ({ p: [], n: [], uv: [], ix: [] });
-function toGeometry(q: Soup) {
+export interface Soup { p: number[]; n: number[]; uv: number[]; ix: number[] }
+export const soup = (): Soup => ({ p: [], n: [], uv: [], ix: [] });
+export function toGeometry(q: Soup) {
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(q.p, 3));
   g.setAttribute("normal", new THREE.Float32BufferAttribute(q.n, 3));
@@ -118,10 +118,10 @@ function treeModel(kind: number, rich: boolean): THREE.BufferGeometry {
 
 const VERT = /* glsl */ `
 attribute vec4 aInfo; // x: canopy depth 0..1, y: phase
-varying vec2 vUv; varying vec3 vP, vN; varying float vDeep;
+varying vec2 vUv; varying vec3 vP, vN; varying float vDeep, vTint, vIn;
 uniform float uTime;
 void main() {
-  vUv = uv; vDeep = aInfo.x;
+  vUv = uv; vDeep = aInfo.x; vTint = aInfo.w; vIn = smoothstep(0.,.16,length(position.xz)+max(0.,position.y-.8)*.5);
   vec4 w = modelMatrix*instanceMatrix*vec4(position,1.);
   float bend = position.y*position.y;
   w.x += sin(uTime*.9+aInfo.y*6.3)*.10*bend+sin(uTime*2.3+aInfo.y*17.+position.y*9.)*.018*length(position.xz)*8.;
@@ -130,23 +130,29 @@ void main() {
 }`;
 const FRAG = /* glsl */ `
 precision highp float;
-${GLSL_LIGHT.replace("uHead, uTime;", "uHead;\nuniform float uTime;")}
+${GLSL_LIGHT}
 uniform sampler2D uMap; uniform float uSoft;
-varying vec2 vUv; varying vec3 vP, vN; varying float vDeep;
+varying vec2 vUv; varying vec3 vP, vN; varying float vDeep, vTint, vIn;
 void main() {
   vec4 t = texture2D(uMap,vUv);
   // Compensate for the coverage that mip-mapping eats.
   vec2 dx = dFdx(vUv)*1024., dy = dFdy(vUv)*1024.; float lod = .5*log2(max(1.,max(dot(dx,dx),dot(dy,dy))));
   float a = t.a*(1.+lod*uSoft);
   if (a<.5) discard;
+  if (uCast>.5) { gl_FragColor = vec4(1.); return; }
   vec3 col = t.rgb/max(t.a,.3); float snow = smoothstep(.25,.7,col.b);
   vec3 n = normalize(vN); vec3 v = normalize(uEye-vP);
   if (dot(n,v)<-.2) n = normalize(n+v*.7);
   float canopy = mix(1.,.16,vDeep);
+  if (uDay>.001) col *= .62+.55*vIn;
   vec3 e = AMBIENT*1.5+lampLight(vP,n,.45+.25*snow,canopy)+headLight(vP,n,.55)*mix(1.,.55,vDeep);
+  if (uDay>.001) { // autumn leaves: a tint for each tree, and sunlight that shines through them
+    float leaf = smoothstep(.10,.32,col.r-col.b); col *= mix(vec3(1.),mix(vec3(.82,.80,.74),vec3(.70,.50,.36),vTint),leaf);
+    e += uDay*uSunCol*(leaf*.6*pow(max(0.,dot(-v,uSun)),3.)*sunHere(vP)); }
   gl_FragColor = vec4(fogged(min(col,vec3(.92))*e,vP),1.);
 }`;
 
+export interface TreeKit { map: THREE.Texture; models: THREE.BufferGeometry[]; cell: number }
 export class Forest {
   readonly group = new THREE.Group();
   private near: THREE.InstancedMesh[] = [];
@@ -157,29 +163,35 @@ export class Forest {
   private readonly reachNear: number;
   private readonly reachFar: number;
 
-  constructor(renderer: THREE.WebGLRenderer, light: boolean) {
-    this.reachNear = light ? 30 : 58; this.reachFar = light ? 150 : 215;
-    const map = paintBoughs();
-    const mat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide, uniforms: { ...lights, uMap: { value: map }, uSoft: { value: 0.28 } } });
-    const models = [0, 1, 2].map(k => treeModel(k, !light));
+  private distant: THREE.InstancedMesh | null = null;
+  private farKey = "";
+  private readonly wide: boolean;
+
+  constructor(renderer: THREE.WebGLRenderer, light: boolean, kit?: TreeKit) {
+    this.reachNear = light ? 30 : kit ? 44 : 58; this.reachFar = light ? 150 : 215; this.wide = !!kit;
+    const map = kit ? kit.map : paintBoughs();
+    const mat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide, uniforms: { ...lights, uMap: { value: map }, uSoft: { value: kit ? 0.07 : 0.28 } } });
+    const models = kit ? kit.models : [0, 1, 2].map(k => treeModel(k, !light)), N = models.length, W = kit?.cell ?? 0.62;
     for (const g of models) {
-      const cap = light ? 90 : 230;
+      const cap = kit ? (light ? 60 : 150) : light ? 90 : 230;
       this.near.push(this.instanced(g, mat, cap));
     }
-    const baked = this.bake(renderer, models, map);
+    const baked = this.bake(renderer, models, map, W);
     const planes: THREE.BufferGeometry[] = [];
     for (let k = 0; k < 2; k++) {
-      const p = new THREE.PlaneGeometry(0.62, 1.02); p.translate(0, 0.51, 0); p.rotateY((k * Math.PI) / 2);
+      const p = new THREE.PlaneGeometry(W, 1.02); p.translate(0, 0.51, 0); p.rotateY((k * Math.PI) / 2);
       const n = p.getAttribute("normal"); for (let i = 0; i < n.count; i++) n.setXYZ(i, p.attributes.position.getX(i), 0.35, p.attributes.position.getZ(i));
       planes.push(p);
     }
     const cross = mergeGeometries(planes)!;
     const farMat = new THREE.ShaderMaterial({
-      vertexShader: VERT.replace("vUv = uv;", "vUv = vec2((uv.x+aInfo.z)/3.,uv.y);"), fragmentShader: FRAG, side: THREE.DoubleSide,
-      uniforms: { ...lights, uMap: { value: baked }, uSoft: { value: 0.16 } },
+      vertexShader: VERT.replace("vUv = uv;", `vUv = vec2((uv.x+aInfo.z)/${N}.,uv.y);`), fragmentShader: FRAG, side: THREE.DoubleSide,
+      uniforms: { ...lights, uMap: { value: baked }, uSoft: { value: kit ? 0.1 : 0.16 } },
     });
     this.far = this.instanced(cross, farMat, light ? 420 : 760);
     this.group.add(...this.near, this.far);
+    for (const m of [...this.near, this.far]) m.layers.enable(2);     // these cast the sun's shadows
+    if (kit) { this.distant = this.instanced(cross, farMat, light ? 420 : 900); this.group.add(this.distant); }
   }
 
   private instanced(g: THREE.BufferGeometry, m: THREE.Material, cap: number) {
@@ -191,36 +203,48 @@ export class Forest {
   }
 
   /** Draws the three models once into a strip that the distant crosses use. */
-  private bake(renderer: THREE.WebGLRenderer, models: THREE.BufferGeometry[], map: THREE.Texture) {
-    const W = 768, H = 420, rt = new THREE.WebGLRenderTarget(W, H, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
-    const scene = new THREE.Scene(), cam = new THREE.OrthographicCamera(-0.31, 1.55, 1.02, 0, -2, 2);
+  private bake(renderer: THREE.WebGLRenderer, models: THREE.BufferGeometry[], map: THREE.Texture, cell: number) {
+    const W = Math.round((768 / 1.86) * cell * models.length), H = 420, rt = new THREE.WebGLRenderTarget(W, H, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
+    const scene = new THREE.Scene(), cam = new THREE.OrthographicCamera(-cell / 2, cell * (models.length - 0.5), 1.02, 0, -2, 2);
     const flat = new THREE.ShaderMaterial({
       side: THREE.DoubleSide, uniforms: { uMap: { value: map } },
       vertexShader: "varying vec2 vUv; varying float vY; void main(){vUv=uv;vY=length(position.xz);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
       fragmentShader: "uniform sampler2D uMap; varying vec2 vUv; varying float vY; void main(){vec4 t=texture2D(uMap,vUv); if(t.a<.45)discard; gl_FragColor=vec4(t.rgb/max(t.a,.3)*mix(.55,1.,smoothstep(0.,.14,vY)),1.);}",
     });
-    models.forEach((g, i) => { const m = new THREE.Mesh(g, flat); m.position.x = i * 0.62; scene.add(m); });
+    models.forEach((g, i) => { const m = new THREE.Mesh(g, flat); m.position.x = i * cell; scene.add(m); });
     const old = renderer.getRenderTarget(), color = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha();
     renderer.setRenderTarget(rt); renderer.setClearColor(0x1c241f, 0); renderer.clear(); renderer.render(scene, cam);
     renderer.setRenderTarget(old); renderer.setClearColor(color, alpha); flat.dispose();
     return rt.texture;
   }
 
-  reset(track: Track) { this.track = track; this.lists.clear(); this.key = ""; }
+  reset(track: Track) { this.track = track; this.lists.clear(); this.key = this.farKey = ""; this.stock = this.wide && "distant" in track ? (track as Track & { distant(): Tree[] }).distant() : []; }
+  private stock: Tree[] = [];
+  /** Roadside rows and windbreaks out to the horizon, refreshed now and then. */
+  private updateDistant(s: number, ox: number, os: number, h0: number) {
+    const key = `${Math.floor(s / 40)}|${ox}|${os}|${h0}`; if (!this.distant || key === this.farKey) return; this.farKey = key;
+    const T = this.track, mesh = this.distant, info = mesh.geometry.getAttribute("aInfo") as THREE.InstancedBufferAttribute, m = new THREE.Matrix4(), p = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0); let n = 0;
+    const put = (t: Tree) => { if (n >= mesh.instanceMatrix.count) return; p.set(T.x(t.s) + t.off - ox, T.bed(t.s, t.off) + T.height(t.s) - 0.2 - h0, -(t.s - os)); q.setFromAxisAngle(up, t.rot); mesh.setMatrixAt(n, m.compose(p, q, sc.set(t.h, t.h, t.h))); info.setXYZW(n++, 0.2, t.rot, t.kind, (t.id % 13) / 13); };
+    for (let c = T.treeCell(s + this.reachFar) + 1; c <= T.treeCell(s + 900); c++) for (const t of T.trees(c)) if (t.kind >= 0 && t.kind !== 4 && (Math.abs(t.off) < 16 || t.id % 3 === 0)) put(t);
+    for (const t of this.stock) if (t.s > s - 260 && t.s < s + 1500) put(t);
+    mesh.count = n; mesh.instanceMatrix.needsUpdate = info.needsUpdate = true;
+  }
 
   /** Rebuilds the instance lists every few metres of travel. */
   update(s: number, ox: number, os: number, h0: number) {
+    this.updateDistant(s, ox, os, h0);
     const key = `${Math.floor(s / 5)}|${ox}|${os}|${h0}`;
     if (key === this.key) return;
     this.key = key;
     const c0 = this.track.treeCell(s - 46), c1 = this.track.treeCell(s + this.reachFar);
     for (const c of this.lists.keys()) if (c < c0 || c > c1) this.lists.delete(c);
-    const counts = [0, 0, 0]; let far = 0;
+    const counts = this.near.map(() => 0); let far = 0;
     const m = new THREE.Matrix4(), p = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
     for (let c = c0; c <= c1; c++) {
       let list = this.lists.get(c);
       if (!list) { list = this.track.trees(c); this.lists.set(c, list); }
       for (const t of list) {
+        if (t.kind < 0) continue;
         const ds = t.s - s, near = ds > -18 && ds < this.reachNear && Math.abs(t.off) < 27;
         const mesh = near && counts[t.kind] < this.near[t.kind].instanceMatrix.count ? this.near[t.kind] : this.far;
         const i = mesh === this.far ? far : counts[t.kind];
@@ -229,7 +253,7 @@ export class Forest {
         q.setFromAxisAngle(up, t.rot); sc.set(t.h * (0.92 + (t.id % 7) * 0.03), t.h, t.h);
         mesh.setMatrixAt(i, m.compose(p, q, sc));
         const info = mesh.geometry.getAttribute("aInfo") as THREE.InstancedBufferAttribute;
-        info.setXYZW(i, Math.min(1, Math.max(0, (Math.abs(t.off) - 8.5) / 17)), t.rot, t.kind, 0);
+        info.setXYZW(i, Math.min(1, Math.max(0, (Math.abs(t.off) - 8.5) / 17)), t.rot, t.kind, (t.id % 13) / 13);
         if (mesh === this.far) far++; else counts[t.kind]++;
       }
     }

@@ -2,7 +2,7 @@
 // built sector by sector from a seed, so any point can be regenerated on demand.
 // Pure module: no DOM, no three.js (it is exercised by tests/zimnik.test.mjs).
 
-export type Mode = "rally" | "sprint";
+export type Mode = "rally" | "sprint" | "autumn";
 
 export interface Bend {
   a: number; b: number;       // station range
@@ -13,14 +13,14 @@ export interface Bend {
   tight: boolean;
   tilt: number;               // signed bank angle
 }
-interface Sector {
+export interface Sector {
   i: number; start: number;
   bends: Bend[];
   x: Float64Array; k: Float64Array; y: Float64Array; g: Float64Array; m: Float64Array;
   glade: { a: number; b: number; side: number; depth: number } | null;
 }
-export interface Lamp { id: number; s: number; x: number; side: number; warm: boolean; on: boolean; flicker: boolean; power: number }
-export interface Tree { id: number; s: number; off: number; r: number; h: number; rot: number; kind: number }
+export interface Lamp { id: number; s: number; x: number; side: number; warm: boolean; on: boolean; flicker: boolean; power: number; hidden?: boolean }
+export interface Tree { id: number; s: number; off: number; r: number; h: number; rot: number; kind: number; soft?: boolean }
 export interface Marker { id: number; s: number; off: number; side: number; chevron: number }
 
 export const HALF_ROAD = 4.75;
@@ -39,8 +39,8 @@ export function hash(seed: number, a: number, b = 0): number {
 export const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 export const step01 = (a: number, b: number, v: number) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
-const ease = (t: number) => t * t * t * (10 + t * (6 * t - 15));
-const easeRate = (t: number) => 30 * t * t * (1 - t) * (1 - t);
+export const ease = (t: number) => t * t * t * (10 + t * (6 * t - 15));
+export const easeRate = (t: number) => 30 * t * t * (1 - t) * (1 - t);
 
 export class Track {
   readonly seed: number;
@@ -59,7 +59,7 @@ export class Track {
     return this.sectors[i];
   }
 
-  private build(i: number): Sector {
+  protected build(i: number): Sector {
     let salt = 100;
     const rnd = () => hash(this.seed, i, salt++);
     const prev = this.sectors[i - 1];
@@ -139,7 +139,7 @@ export class Track {
     };
   }
 
-  private at(s: number) { const q = this.sector(Math.floor(Math.max(0, s) / SECTOR)); return q; }
+  protected at(s: number) { const q = this.sector(Math.floor(Math.max(0, s) / SECTOR)); return q; }
 
   /** Cubic Hermite between one-metre samples keeps both position and heading continuous. */
   private curve(s: number, v: "x" | "y", d: "k" | "g"): number {
@@ -250,6 +250,9 @@ export class Track {
     return out;
   }
   markerIndex(s: number) { return Math.floor((s - 12) / MARKER_STEP); }
+
+  /** The ground as drawn; the driven surface can differ, e.g. a ferry deck over water. */
+  bed(s: number, off: number) { return this.relief(s, off); }
 
   /** Trees that stand in one eight-metre slice of the forest. */
   trees(cell: number): Tree[] {

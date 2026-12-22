@@ -1,6 +1,7 @@
 // Engine loops come from an offline model of a straight six (scripts/zimnik-engine) and are blended
 // in step with the crankshaft; wind, tyres, wipers and knocks are shaped noise that stays behind it.
 // The player's own music can be added and is played as if from the car's speakers.
+import { lerp } from "./track.ts";
 import type { Car, CarEvent } from "./physics.ts";
 import type { Mix } from "./save.ts";
 import map from "./engine-map.json";
@@ -127,6 +128,8 @@ export class Sound {
   setMuted(m: boolean) { this.muted = m; }
 
   update(car: Car, wiper: number, active: boolean) { if (!this.ctx) return; if (this.live) this.apply(car, wiper, active, this.ctx.currentTime); this.watch(active); }
+  /** null on snow; otherwise how rough the ground is: 0 smooth asphalt, 1 dirt. */
+  ground: number | null = null;
   /** Played through a phone or laptop speaker, which has no low end. */
   small = false;
   /** Called once when the system has taken the sound away and only a touch can bring it back. */
@@ -155,7 +158,10 @@ export class Sound {
     // The hiss of air and snow grows with speed but levels off, and ducks under a working engine.
     set(this.g.road.gain, (this.small ? 3 : 4.4) * (1 - 0.45 * gas), 0.12);
     const w = Math.min(1, v / 42) ** 1.6 * m.wind; set(this.g.windL.gain, 0.10 * w * (1 + 0.3 * Math.sin(t * 0.9))); set(this.g.windR.gain, 0.10 * w * (1 + 0.3 * Math.sin(t * 1.3))); set(this.f.windL.frequency, 260 + v * 9); set(this.f.windR.frequency, 240 + v * 8);
-    const s = m.snow; set(this.g.roll.gain, Math.min(1, v / 26) * 0.13 * s); set(this.g.crunch.gain, Math.min(1, v / 8) * 0.014 * s * (1 + car.skid * 2)); set(this.g.scrub.gain, car.skid * 0.17 * s); set(this.f.scrub.frequency, 420 + v * 16); set(this.g.bank.gain, Math.min(1, car.bank * 1.4) * Math.min(1, v / 9) * 0.6 * s);
+    const s = m.snow; set(this.g.roll.gain, Math.min(1, v / 26) * 0.13 * s); set(this.g.crunch.gain, Math.min(1, v / 8) * 0.014 * s * (1 + car.skid * 2)); const G = this.ground; set(this.g.scrub.gain, car.skid * (G === null ? 0.17 : 0.2) * s); set(this.f.scrub.frequency, G === null ? 420 + v * 16 : lerp(880 + 60 * Math.sin(t * 7), 420 + v * 12, G)); set(this.f.scrub.Q, G === null ? 1.2 : lerp(5, 0.8, G));
+    // Tyres on tar hum low and even; on dirt they rattle and spit gravel.
+    if (G !== null) { set(this.g.roll.gain, Math.min(1, v / 24) * lerp(0.19, 0.26, G) * s); set(this.g.crunch.gain, Math.min(1, v / 14) * lerp(0.008, 0.05, G) * s * (1 + car.skid)); }
+    set(this.f.roll.frequency, G === null ? 150 : lerp(210 + v * 5, 260, G)); set(this.f.crunch.frequency, G === null ? 1500 : lerp(900 + v * 12, 1900, G)); set(this.g.bank.gain, Math.min(1, car.bank * 1.4) * Math.min(1, v / 9) * 0.6 * s);
     this.wiping += (wiper - this.wiping) * 0.4; set(this.g.wiper.gain, this.wiping * 0.045 * m.wipers, 0.02); set(this.g.music.gain, 0.55 * m.music);
   }
   event(e: CarEvent) { if (this.live && this.ctx && !this.muted) this.knock(e, this.ctx.currentTime); }
@@ -164,6 +170,7 @@ export class Sound {
     const thump = (f0: number, f1: number, len: number, g: number) => { const o = c.createOscillator(), a = c.createGain(), p = c.createStereoPanner(); p.pan.value = e.side * 0.6; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + len); a.gain.setValueAtTime(g * k, t); a.gain.exponentialRampToValueAtTime(0.0001, t + len); o.connect(a).connect(p).connect(this.master); o.start(t); o.stop(t + len); o.onended = () => p.disconnect(); };
     const burst = (freq: number, q: number, len: number, g: number) => { const n = c.createBufferSource(), f = c.createBiquadFilter(), a = c.createGain(), p = c.createStereoPanner(); p.pan.value = e.side * 0.6; n.buffer = this.noise; f.type = "bandpass"; f.frequency.value = freq; f.Q.value = q; a.gain.setValueAtTime(g * k, t); a.gain.exponentialRampToValueAtTime(0.0001, t + len); n.connect(f).connect(a).connect(p).connect(this.master); n.start(t, Math.random() * 2, len + 0.05); n.onended = () => p.disconnect(); };
     if (e.kind === "bank") { thump(85, 42, 0.18, 0.5 * e.force); burst(700, 0.5, 0.32, 0.6 * e.force); }
+    else if (e.kind === "splash") { burst(1500, 0.45, 0.45, 0.42 * e.force); burst(420, 0.6, 0.22, 0.5 * e.force); }
     else if (e.kind === "shift") { thump(140, 70, 0.06, 0.07); burst(1800, 2, 0.04, 0.05); }
     else { thump(120, 34, 0.35, 0.95 * e.force); burst(420, 0.7, 0.4, 1.1 * e.force); burst(2600, 1.2, e.kind === "crash" ? 0.9 : 0.16, 0.5 * e.force); }
   }
