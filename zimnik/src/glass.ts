@@ -46,10 +46,9 @@ export class Glass {
     this.pane = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
       uniforms: { uT: { value: this.rt.texture }, uNoise: { value: noise }, uL: cabinUniforms.uL, uC: cabinUniforms.uC, uSnow: cabinUniforms.uSnow, uTint: this.tint },
-      vertexShader: "varying vec2 vUv; varying vec3 vP; void main(){ vUv=uv; vP=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }",
-      fragmentShader: /* glsl */ `precision highp float; uniform sampler2D uT, uNoise; uniform vec3 uL[4], uC[4], uSnow, uTint; varying vec2 vUv; varying vec3 vP;
-        void main(){ float s=texture2D(uT,vUv).r; float e=texture2D(uT,vUv+vec2(0.,.004)).r; vec3 l=uSnow*.5+vec3(.002);
-          for(int i=0;i<4;i++){ vec3 d=uL[i]-vP; float d2=dot(d,d); l+=uC[i]*(.35+.65*max(0.,d.y*inversesqrt(d2)))/(d2+3.)*.5; }
+      vertexShader: "uniform vec3 uL[4], uC[4], uSnow; varying vec2 vUv; varying vec3 vL; void main(){ vUv=uv; vec3 vP=position; vL=uSnow*.5+vec3(.002); for(int i=0;i<4;i++){ vec3 d=uL[i]-vP; float d2=dot(d,d); vL+=uC[i]*(.35+.65*max(0.,d.y*inversesqrt(d2)))/(d2+3.)*.5; } gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }",
+      fragmentShader: /* glsl */ `precision highp float; uniform sampler2D uT, uNoise; uniform vec3 uTint; varying vec2 vUv; varying vec3 vL;
+        void main(){ float s=texture2D(uT,vUv).r; float e=texture2D(uT,vUv+vec2(0.,.004)).r; vec3 l=vL;
           float film=texture2D(uNoise,vUv*vec2(2.,1.1)).r*.012+.004;               // a trace of dirt that catches the lamps
           vec3 c=l*uTint*(s*(.55+.45*clamp(s-e+.5,0.,1.))+film*.35); gl_FragColor=vec4(c,s*.72); }`,
     });
@@ -92,7 +91,7 @@ export class Glass {
     while (this.debt > 1 && n < pos.count) { this.debt--; const splash = this.burst && this.debt > 12; put(splash ? this.burst * Math.random() ** 0.6 * SPAN : (Math.random() * 2 - 1) * SPAN, Math.random() * LEN, splash ? 2 + Math.random() ** 3 * 13 : 1.4 + Math.random() ** 5 * 4.5, 0.35 + Math.random() * 0.65); }
     if (this.debt < 12) this.burst = 0;
     // Pushed snow collects where the blade turns round.
-    if (this.motion > 0 && this.motion < 0.16) for (const p of PIVOTS) for (let i = 0; i < 2; i++) { const r = p.r * (0.2 + 0.78 * Math.random()), a = this.angle + (this.angle > 1 ? 0.03 : -0.03); put(p.x + Math.cos(a) * r, p.b + Math.sin(a) * r, 2 + Math.random() * 4, 0.7); }
+    if (this.snowfall > 0 && this.motion > 0 && this.motion < 0.16) for (const p of PIVOTS) for (let i = 0; i < 2; i++) { const r = p.r * (0.2 + 0.78 * Math.random()), a = this.angle + (this.angle > 1 ? 0.03 : -0.03); put(p.x + Math.cos(a) * r, p.b + Math.sin(a) * r, 2 + Math.random() * 4, 0.7); }
     this.dots.geometry.setDrawRange(0, n); pos.needsUpdate = sz.needsUpdate = true;
     const sp = this.sweep.geometry.getAttribute("position") as THREE.BufferAttribute, moving = this.angle !== this.last; this.sweep.visible = moving;
     if (moving) PIVOTS.forEach((p, i) => { [this.last + Math.sign(this.last - this.angle) * 0.02, this.angle].forEach((a, j) => { sp.setXYZ(i * 4 + j * 2, p.x + Math.cos(a) * p.r * 0.09, p.b + Math.sin(a) * p.r * 0.09, 0); sp.setXYZ(i * 4 + j * 2 + 1, p.x + Math.cos(a) * p.r, p.b + Math.sin(a) * p.r, 0); }); }); sp.needsUpdate = true;

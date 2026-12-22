@@ -107,7 +107,7 @@ export class Sound {
     try { if (!this.loaded.has(c)) { const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" })); await c.audioWorklet.addModule(url); URL.revokeObjectURL(url); this.loaded.add(c); } ready = true; } catch (e) { console.warn("No audio worklets here", e); }
     if (!current()) return;
     this.master = gain("master"); const out = gain("out", 1); out.connect(c.destination);
-    if (ready) this.master.connect(new AudioWorkletNode(c, "guard", { outputChannelCount: [2] })).connect(out); else this.master.connect(out);
+    if (ready) { const guard = new AudioWorkletNode(c, "guard", { outputChannelCount: [2] }); this.master.connect(guard).connect(out); gain("tape").connect(guard); } else { this.master.connect(out); gain("tape").connect(out); }
     if (this.record) out.connect(this.record);
     if (c instanceof AudioContext) { this.probe = c.createAnalyser(); this.probe.fftSize = 512; out.connect(this.probe); }
     // Everything that is not the engine goes through one bus, which gives way when the driver is on the power.
@@ -120,9 +120,9 @@ export class Sound {
     gain("engine").connect(body).connect(filter("inside", "lowpass", 1200, 0.6)).connect(filter("lining", "lowpass", 2600, 0.5)).connect(filter("bark", "peaking", 520, 0.8, 3)).connect(this.master);
     gain("near").connect(filter("nearLow", "highpass", 330, 0.8)).connect(filter("nearHigh", "lowpass", 1150, 0.55)).connect(this.master);
     gain("exhaust").connect(filter("tail", "lowpass", 420, 0.8)).connect(filter("boom", "peaking", 105, 1.1, 4)).connect(this.master);
-    const hp = filter("musicLow", "highpass", 70), sh = filter("musicHigh", "highshelf", 4500, 0.7, -7); hp.connect(sh).connect(gain("music")).connect(this.master);
+    const hp = filter("musicLow", "highpass", 70), sh = filter("musicHigh", "highshelf", 4500, 0.7, -7); hp.connect(sh).connect(gain("music")).connect(this.g.tape);
     const hall = c.createBuffer(2, Math.floor(c.sampleRate * 3), c.sampleRate); for (let k = 0; k < 2; k++) { const d = hall.getChannelData(k); let low = 0; for (let i = 0; i < d.length; i++) { const t = i / c.sampleRate; low += ((Math.random() * 2 - 1) - low) * (0.12 + 0.4 * Math.exp(-t * 2)); d[i] = low * Math.exp(-t * 2.1) * Math.min(1, t * 40); } }
-    const room = c.createConvolver(); room.buffer = hall; this.g.music.connect(gain("hall")).connect(room).connect(this.master);
+    const room = c.createConvolver(); room.buffer = hall; this.g.music.connect(gain("hall")).connect(room).connect(this.g.tape);
     if (c instanceof AudioContext) { this.tape ??= c.createMediaElementSource(this.music); this.tape.disconnect(); this.tape.connect(hp); }
     this.live = true;
     if (ready) try {
@@ -157,7 +157,7 @@ export class Sound {
   }
   apply(car: Car, wiper: number, active: boolean, t: number) {
     const set = (p: AudioParam, v: number, k = 0.04) => p.setTargetAtTime(v, t, k), m = this.mix, v = car.speed, gas = car.gas * (car.shift >= 0 ? 0.15 + 0.85 * Math.abs(car.shift * 2 - 1) : 1);
-    set(this.master.gain, this.muted || !active ? 0 : m.master * 1.25, 0.08);
+    set(this.master.gain, this.muted || !active ? 0 : m.master * 1.25, 0.08); set(this.g.tape.gain, this.muted ? 0 : m.master * 1.25, 0.08);
     const revs = Math.min(1, Math.max(0, (car.rpm - 800) / 5200));
     if (this.six) { const p = this.six.parameters; set(p.get("rpm")!, car.rpm, 0.012); set(p.get("load")!, Math.min(1, gas), 0.02); set(p.get("on")!, 1, 0.08); }
     const lift = (1.9 - 0.9 * gas) * (1 - 0.22 * Math.max(0, 1 - revs * 6) * (1 - gas)); set(this.g.engine.gain, 0.44 * lift * m.engine); set(this.g.exhaust.gain, 0.5 * lift * m.exhaust); set(this.f.inside.frequency, 650 + revs * 450 + gas * 700); set(this.f.tail.frequency, 300 + revs * 250 + gas * 350);

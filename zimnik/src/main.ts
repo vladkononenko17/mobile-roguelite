@@ -11,6 +11,7 @@ import { lights } from "./light.ts";
 import { Cabin, CABIN_BACK, CABIN_UP, EYE, cabinUniforms } from "./cabin.ts";
 import { Pipeline } from "./post.ts";
 import { Sound } from "./audio.ts";
+import { Pace } from "./pace.ts";
 import { DEFAULTS, load, store, type Settings } from "./save.ts";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -35,7 +36,8 @@ rcam.projectionMatrix.makePerspective(-0.6 * rearTan.x, 0.6 * rearTan.x, 0.6 * r
 
 // --- run state ---
 type Phase = "menu" | "drive" | "pause" | "over";
-let phase: Phase = "menu", mode: Mode = "autumn", seed = 1, track: Track, car: Car, runTime = 0, metres = 0, toBeat = 0, time = 0, scale = 1, note = "", finishing = false;
+let phase: Phase = "menu", mode: Mode = "autumn", seed = 1, track: Track, car: Car, runTime = 0, metres = 0, toBeat = 0, time = 0, note = "", finishing = false;
+const pace = new Pace();
 const input: Input = { steer: 0, throttle: 0, brake: 0, handbrake: 0, digital: true, assist: true };
 const held = { left: false, right: false, gas: false, brake: false, hand: false };
 const look = { x: 0, y: 0, tx: 0, ty: 0, drag: -1, px: 0, py: 0 };
@@ -64,10 +66,11 @@ function labels() {
 let toastTimer = 0; const toast = (t: string) => { const e = $("toast"); e.textContent = t; e.hidden = false; clearTimeout(toastTimer); toastTimer = window.setTimeout(() => { e.hidden = true; }, 2400); };
 function go(p: Phase) {
   phase = p; $("intro").hidden = p !== "menu"; $("hud").hidden = p === "menu" || !cfg.hud; $("panel").hidden = p !== "pause" && p !== "over"; $("touch").hidden = !touch || p !== "drive";
+  if (p === "pause" || p === "menu") sound.music.pause(); else if (p === "drive" && cfg.radio && sound.ctx) sound.resumeMusic();
   $("menu").hidden = p === "menu"; $("wipers").hidden = p !== "drive"; radio(); $("resume").hidden = p === "over"; document.body.className = `${touch ? "touch " : ""}${p}`; if (p !== "drive") for (const k of Object.keys(held) as (keyof typeof held)[]) held[k] = false;
 }
 function ride() { newRun(); if (cfg.radio) sound.begin(); go("drive"); }
-function start() { void sound.start(); if (phase === "menu" || phase === "over") ride(); else { if (cfg.radio) sound.resumeMusic(); go("drive"); } if (touch && innerHeight > innerWidth) toast("Поверни телефон: горизонтально видно весь салон"); }
+function start() { void sound.start(); if (phase === "menu" || phase === "over") ride(); else go("drive"); if (touch && innerHeight > innerWidth) toast("Поверни телефон: горизонтально видно весь салон"); }
 function pause() { if (phase === "drive") { $("p-title").textContent = "Пауза"; $("p-text").textContent = mode === "autumn" ? "На асфальті машина тримається міцно, на ґрунтовці та мокрому листі пливе. Перед паромом скинь швидкість." : "Коротко потягни ручник у повороті, тримай газ і лови машину кермом у бік заносу."; go("pause"); } else if (phase === "pause") go("drive"); }
 function finish(title: string, text: string) { $("p-title").textContent = title; $("p-text").textContent = text; keep(); labels(); go("over"); }
 function summary() { return `${far(metres)} за ${clock(runTime)}\nНайдовший занос ${Math.round(car.longestSlide)} м, кут до ${Math.round(car.bestSlide)}°`; }
@@ -79,14 +82,14 @@ const flag = (label: string, key: "speedLens" | "optics" | "assist" | "hud"): Ro
 const vol = (label: string, key: keyof Settings["mix"]): Row => ({ label, min: 0, max: 1, step: 0.05, get: () => cfg.mix[key], set: (v: number) => { cfg.mix[key] = v; }, text: v => `${Math.round(v * 100)}%` });
 const cm = (v: number) => `${v > 0 ? "+" : ""}${v} см`, pc = (v: number) => `${Math.round(v * 100)}%`;
 const WIPER_NAMES = ["вимк.", "інтервал", "повільно", "швидко"];
-function setWipers(m: number) { cfg.wipers = (m + 4) % 4; cabin.glass.mode = cfg.wipers; if (cfg.wipers) cabin.glass.wipe(); $("wipers").innerHTML = `Двірники <b>${WIPER_NAMES[cfg.wipers]}</b>`; }
+function setWipers(m: number, now = true) { cfg.wipers = (m + 4) % 4; cabin.glass.mode = cfg.wipers; if (cfg.wipers && now) cabin.glass.wipe(); $("wipers").innerHTML = `Двірники <b>${WIPER_NAMES[cfg.wipers]}</b>`; }
 /** Pushes the settings that live outside the frame loop into the scene. */
-function ambience() { const autumn = mode === "autumn"; world.setSnowfall(cfg.snowfall); cabin.glass.snowfall = autumn ? 0 : cfg.snowfall; if (autumn) cabin.glass.tint.value.set(0.42, 0.33, 0.23); else cabin.glass.tint.value.set(1, 1, 1); cabin.setGlow(cfg.glow); cabin.setBadge(cfg.badge); sound.small = cfg.speaker === "small" || (cfg.speaker === "auto" && touch); }
+function ambience() { const autumn = mode === "autumn"; world.setSnowfall(cfg.snowfall); cabin.glass.snowfall = autumn ? 0 : cfg.snowfall; if (autumn) cabin.glass.tint.value.set(0.42, 0.33, 0.23); else cabin.glass.tint.value.set(1, 1, 1); cabin.setGlow(cfg.glow); cabin.setTrim(cfg.trim); cabin.frost.value = autumn ? 0 : 1; cabinUniforms.uDaylight.value = 0; cabin.setBadge(cfg.badge); sound.small = cfg.speaker === "small" || (cfg.speaker === "auto" && touch); }
 const TABS: Record<string, Row[]> = {
   view: [
-    { label: "Якість", options: [["auto", "Авто"], ["high", "Висока · 1080p"], ["medium", "Середня · 720p"], ["low", "Низька · 540p"]], get: () => cfg.quality, set: (v: string) => { cfg.quality = v as Settings["quality"]; scale = 1; } },
+    { label: "Якість", options: [["auto", "Авто"], ["high", "Висока · 1080p"], ["medium", "Середня · 720p"], ["low", "Низька · 540p"]], get: () => cfg.quality, set: (v: string) => { cfg.quality = v as Settings["quality"]; pace.reset(); } },
     num("Фокусна відстань", "focal", 14, 35, 0.5, v => `${v} мм`), num("Ліворуч / праворуч", "seatX", -10, 10, 1, cm), num("Нижче / вище", "seatY", -8, 8, 1, cm), num("Назад / вперед", "seatZ", -12, 10, 1, cm), num("Нахил погляду", "pitch", -8, 8, 0.5, v => `${v > 0 ? "+" : ""}${v}°`),
-    num("Нахил голови", "lean", 0, 2, 0.05, pc), num("Трясіння від ударів", "shake", 0, 2, 0.05, pc), { ...num("Підсвітка салону", "glow", 0, 2, 0.1, pc), set: (v: number) => { cfg.glow = v; ambience(); } }, { label: "Емблема на кермі", button: "Своя картинка", press: () => $("emblem").click() }, flag("Ширший кадр на швидкості", "speedLens"), flag("Оптика об’єктива", "optics"),
+    num("Нахил голови", "lean", 0, 2, 0.05, pc), num("Трясіння від ударів", "shake", 0, 2, 0.05, pc), { ...num("Підсвітка салону", "glow", 0, 2, 0.1, pc), set: (v: number) => { cfg.glow = v; ambience(); } }, { label: "Оздоблення салону", options: [["sand", "Пісочне з чорним"], ["grey", "Сіре з чорним"], ["black", "Чорне"]], get: () => cfg.trim, set: (v: string) => { cfg.trim = v as Settings["trim"]; ambience(); } }, { label: "Емблема на кермі", button: "Своя картинка", press: () => $("emblem").click() }, flag("Ширший кадр на швидкості", "speedLens"), flag("Оптика об’єктива", "optics"),
     { label: "", button: "Повернути типовий вигляд", press: () => { const { mix: _m, quality: _q, sound: _s, wipers: _w, speaker: _p, ...rest } = DEFAULTS; void _m; void _q; void _s; void _w; void _p; Object.assign(cfg, rest); ambience(); rows("view"); } },
   ],
   drive: [flag("Допомога в заносі", "assist"), flag("Показувати прилади на екрані", "hud"), { label: "Двірники", options: WIPER_NAMES.map((n, i) => [String(i), n] as [string, string]), get: () => String(cfg.wipers), set: (v: string) => { setWipers(Number(v)); } }, { ...num("Снігопад", "snowfall", 0, 2, 0.1, pc), set: (v: number) => { cfg.snowfall = v; ambience(); } }],
@@ -117,15 +120,16 @@ addEventListener("keydown", e => {
 });
 addEventListener("keyup", e => { const k = KEYS[e.code]; if (k) held[k] = false; });
 addEventListener("blur", () => { if (phase === "drive") pause(); });
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { sound.wake(); if (cfg.radio && phase !== "menu" && sound.tracks.length) sound.resumeMusic(); } else sound.music.pause(); if (document.hidden && phase === "drive") pause(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { sound.wake(); if (cfg.radio && phase === "over" && sound.tracks.length) sound.resumeMusic(); } else sound.music.pause(); if (document.hidden && phase === "drive") pause(); });
 document.querySelectorAll<HTMLElement>("[data-k]").forEach(b => { const k = b.dataset.k as keyof typeof held, set = (v: boolean) => (e: Event) => { e.preventDefault(); held[k] = v; b.classList.toggle("on", v); }; b.addEventListener("pointerdown", set(true)); for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(t, set(false)); b.addEventListener("contextmenu", e => e.preventDefault()); });
 canvas.addEventListener("pointerdown", e => { look.drag = e.pointerId; look.px = e.clientX; look.py = e.clientY; canvas.setPointerCapture(e.pointerId); });
 canvas.addEventListener("pointermove", e => { if (e.pointerId !== look.drag) return; look.tx = clamp(look.tx + (e.clientX - look.px) * 0.004, -2.1, 2.1); look.ty = clamp(look.ty + (e.clientY - look.py) * 0.003, -0.8, 0.5); look.px = e.clientX; look.py = e.clientY; });
 for (const t of ["pointerup", "pointercancel"] as const) canvas.addEventListener(t, () => { look.drag = -1; });
-$("go").onclick = start; $("menu").onclick = pause; $("resume").onclick = pause; $("restart").onclick = ride; $("home").onclick = () => { newRun(); sound.music.pause(); go("menu"); };
+$("go").onclick = start; $("menu").onclick = pause; $("resume").onclick = pause; $("restart").onclick = ride; $("home").onclick = () => { newRun(); go("menu"); };
 $("m-autumn").onclick = () => { mode = "autumn"; newRun(); }; $("m-rally").onclick = () => { mode = "rally"; newRun(); }; $("m-sprint").onclick = () => { mode = "sprint"; newRun(); }; $("reroll").onclick = () => { seed = crypto.getRandomValues(new Uint32Array(1))[0]; newRun(); };
 $("copy").onclick = () => { navigator.clipboard?.writeText(location.href).then(() => toast("Посилання на трасу скопійовано"), () => toast(location.href)); };
 $("mute").onclick = () => { cfg.sound = !cfg.sound; void sound.start(); labels(); keep(); };
+$("full").hidden = !document.fullscreenEnabled;                                     // iPhones have no fullscreen for pages
 $("full").onclick = () => { if (document.fullscreenElement) void document.exitFullscreen(); else document.documentElement.requestFullscreen?.().then(() => (screen.orientation as unknown as { lock?(o: string): Promise<void> }).lock?.("landscape")).catch(() => undefined); };
 $<HTMLInputElement>("files").onchange = e => {
   const input = e.target as HTMLInputElement, files = [...(input.files ?? [])]; input.value = ""; if (!files.length) return; void sound.start(); cfg.radio = true; keep(); toast("Готую трек, кілька секунд…");
@@ -137,7 +141,7 @@ function radio() { $("own").hidden = phase !== "menu" || own().length > 0; $("ra
 function nextTrack() { if (!sound.tracks.length) return; cfg.radio = true; keep(); void sound.start(); sound.play(sound.index + 1); toast(sound.tracks[sound.index].name); }
 $("own").onclick = () => $("files").click();
 $("radio").onclick = () => { cfg.radio = !cfg.radio; keep(); void sound.start(); if (cfg.radio) sound.resumeMusic(); else sound.music.pause(); radio(); };
-sound.onTrack = radio; sound.slow = cfg.slow; radio(); void stereo.shelf().then(t => { if (!sound.tracks.length) sound.tracks = t.length ? t : [stereo.HOUSE]; radio(); if (cfg.radio && phase !== "menu") sound.resumeMusic(); });
+sound.onTrack = radio; sound.slow = cfg.slow; radio(); void stereo.shelf().then(t => { if (!sound.tracks.length) sound.tracks = t.length ? t : [stereo.HOUSE]; radio(); if (cfg.radio && phase === "drive") sound.resumeMusic(); });
 addEventListener("hashchange", () => { readHash(); newRun(); go("menu"); });
 
 $("wipers").onclick = () => { setWipers(cfg.wipers + 1); keep(); };
@@ -165,7 +169,13 @@ $("rec").onclick = () => {
   });
 };
 
-const goal = () => (mode === "autumn" ? (track as Autumn).length : SPRINT_LENGTH), temperature = () => (mode === "autumn" ? 6 : WINTER); let fastest = 0, splashWait = 0;
+const goal = () => (mode === "autumn" ? (track as Autumn).length : SPRINT_LENGTH), temperature = () => (mode === "autumn" ? 6 : WINTER); let fastest = 0, splashWait = 0, padWas = 0;
+/** Gamepad buttons that work on every screen: Start pauses and resumes, A starts from the menu or after a run. */
+function padButtons() {
+  const pad = navigator.getGamepads?.().find(p => p?.connected); if (!pad) { padWas = 0; return; }
+  const now = Number(pad.buttons[9]?.pressed ?? false) + 2 * Number(pad.buttons[0]?.pressed ?? false), hit = now & ~padWas; padWas = now;
+  if (hit & 1) { if (phase === "menu" || phase === "over") start(); else pause(); } else if (hit & 2 && phase !== "drive") start();
+}
 function readInput() {
   let steer = Number(held.right) - Number(held.left), gas = Number(held.gas), brake = Number(held.brake), hand = Number(held.hand), digital = true;
   const pad = navigator.getGamepads?.().find(p => p?.connected);
@@ -209,7 +219,7 @@ function hud(dt: number) {
 
 // --- cameras and drawing ---
 const carM = new THREE.Matrix4(), cabM = new THREE.Matrix4(), inv = new THREE.Matrix4(), headM = new THREE.Matrix4(), q = new THREE.Quaternion(), eul = new THREE.Euler(), one = new THREE.Vector3(1, 1, 1), prevVP = new THREE.Matrix4(), prevCam = new THREE.Matrix4();
-let po = { x: 0, s: 0, h: 0 }, frame = 0, lens = 1; const snowCol = new THREE.Color(), sideCol = new THREE.Color();
+let po = { x: 0, s: 0, h: 0 }, frame = 0, lens = 1; const fillCol = new THREE.Color(), snowCol = new THREE.Color(), sideCol = new THREE.Color();
 function draw(dt: number, alpha: number, out: THREE.WebGLRenderTarget | null = null) {
   frame++;
   // Interpolated pose between two physics steps.
@@ -226,8 +236,10 @@ function draw(dt: number, alpha: number, out: THREE.WebGLRenderTarget | null = n
   world.update(car, new THREE.Vector3(headAbs.x + world.ox, headAbs.y + world.oh, 0), -(headAbs.z) + world.os, dt, time, touch ? 1 : 2); placeCar();
   inv.copy(cabM).invert(); cabinUniforms.uCam.value.copy(eye);
   lights.uHeadPos.value.set(0, 0.68, -2.1).applyMatrix4(carM); const e = carM.elements; lights.uHeadRight.value.set(e[0], e[1], e[2]); lights.uHeadUp.value.set(e[4], e[5], e[6]); lights.uHeadFwd.value.set(-e[8], -e[9], -e[10]); lights.uHead.value += ((car.crashed ? 0.35 : 1) - lights.uHead.value) * Math.min(1, dt * 6);
-  world.sample(new THREE.Vector3(0, 0.4, -9).applyMatrix4(carM), snowCol); snowCol.multiplyScalar(0.42).add(new THREE.Color(0.055, 0.052, 0.046)); world.sample(new THREE.Vector3(-4, 0.4, 0).applyMatrix4(carM), sideCol); sideCol.multiplyScalar(0.4);
+  world.sample(new THREE.Vector3(0, 0.4, -9).applyMatrix4(carM), snowCol); fillCol.copy(snowCol).multiplyScalar(0.4); snowCol.multiplyScalar(0.42).add(new THREE.Color(0.055, 0.052, 0.046)); world.sample(new THREE.Vector3(-4, 0.4, 0).applyMatrix4(carM), sideCol); sideCol.multiplyScalar(0.4);
   if (world.autumn) { sunny += (world.steppe!.sunOnCar(car) - sunny) * (1 - Math.exp(-dt * 22)); lights.uHead.value *= lerp(1, 0.4, clamp(lights.uSunCol.value.x / 2.5, 0, 1)); }
+  // By day the sky fills the cabin through all that glass; the lower half is dim, never black.
+  if (world.autumn) { const day = clamp(lights.uSkyLow.value.x * 2.4, 0, 1); cabinUniforms.uDaylight.value = day; snowCol.multiplyScalar(1 + 1.5 * day); sideCol.multiplyScalar(1 + 1.6 * day); }
   cabin.light(inv, snowCol, sideCol, world.autumn ? sunny : 0); world.shade(car); cabin.update(car, dt); cabin.cluster.update(car, metres, dt, temperature()); cabin.monitor.update(track, car, metres, dt, temperature()); cabin.glass.update(renderer, dt, car.speed);
 
   // Lens: 36 mm wide equivalent, a touch wider at speed; wide phones gain width, not lose height.
@@ -245,31 +257,31 @@ function draw(dt: number, alpha: number, out: THREE.WebGLRenderTarget | null = n
     const eyeKeep = lights.uEye.value.clone(); lights.uEye.value.setFromMatrixPosition(rcam.matrixWorld); renderer.setClearColor(0, 1); renderer.setRenderTarget(rear); renderer.render(world.scene, rcam); lights.uEye.value.copy(eyeKeep);
   }
   const menu = phase === "menu" || phase === "pause" || phase === "over";
-  pipe.render(renderer, world.scene, wcam, cabin.scene, ccam, prevVP, world.glowScene, world.glowDepth, { distortion: k, fringe: optics ? 0.0035 : 0, grain: optics ? 0.035 : 0, bloom: 0.085, blur: optics && !menu, dim: menu ? 0.8 : 1, day: world.autumn ? clamp(lights.uSkyLow.value.x * 1.8, 0, 1) : 0 }, time, out);
+  pipe.render(renderer, world.scene, wcam, cabin.scene, ccam, prevVP, world.glowScene, world.glowDepth, { distortion: k, fringe: optics ? 0.0035 : 0, grain: optics ? 0.035 : 0, bloom: 0.085, blur: optics && !menu, dim: menu ? 0.8 : 1, day: world.autumn ? clamp(lights.uSkyLow.value.x * 1.8, 0, 1) : 0, fill: fillCol }, time, out);
   prevCam.copy(wcam.matrixWorld); car.s = real.s; car.x = real.x; car.yaw = real.yaw;
 }
 let gaze = 0, sunny = 1;
 
 function resize() {
-  const w = innerWidth, h = innerHeight, cap = { high: 1080, medium: 720, low: 540, auto: touch ? 640 : 1080 }[cfg.quality], short = Math.min(w, h) * Math.min(devicePixelRatio || 1, 2), k = (Math.min(1, cap / short) * short) / Math.min(w, h) * (cfg.quality === "auto" ? scale : 1);
+  const w = innerWidth, h = innerHeight, cap = { high: 1080, medium: 720, low: 540, auto: touch ? 640 : 1080 }[cfg.quality], short = Math.min(w, h) * Math.min(devicePixelRatio || 1, 2), k = (Math.min(1, cap / short) * short) / Math.min(w, h) * (cfg.quality === "auto" ? pace.scale : 1);
   const a = Math.max(320, Math.round((w * k) / 2) * 2), b = Math.max(180, Math.round((h * k) / 2) * 2); if (canvas.width !== a || canvas.height !== b) renderer.setSize(a, b, false); pipe.size(a, b);
 }
 
 sound.onLost = () => toast("Телефон зупинив звук. Торкнися екрана ще раз, і він повернеться");
 
 // --- main loop ---
-let last = 0, debt = 0, slow = 0, quick = 0;
+let last = 0, debt = 0;
 function tick(now: number) {
-  requestAnimationFrame(tick); const raw = (now - last) / 1000; last = now; const dt = clamp(raw, 0, 0.1); resize();
+  requestAnimationFrame(tick); const raw = (now - last) / 1000; last = now; const dt = clamp(raw, 0, 0.1); resize(); padButtons();
   if (phase === "pause" || phase === "over") { sound.update(car, 0, phase === "over"); if (phase === "over") time += dt; draw(phase === "over" ? dt : 0, 1); return; }
   time += dt; readInput(); if (phase === "menu") Object.assign(input, { steer: 0, throttle: 0, brake: 0, handbrake: 0 });
   debt += dt; while (debt >= STEP && (phase === "drive" || phase === "menu")) { advance(); debt -= STEP; }
-  draw(dt, clamp(debt / STEP, 0, 1)); if (phase === "drive") hud(dt); sound.ground = mode === "autumn" ? (track as Autumn).dirt(car.s) : null; sound.update(car, cabin.glass.motion, phase === "drive");
-  // Automatic resolution: back off when frames run long, recover slowly.
-  if (cfg.quality === "auto" && raw < 0.2) { slow = raw > 1 / 42 ? slow + raw : Math.max(0, slow - raw * 0.5); quick = raw < 1 / 56 ? quick + raw : 0; if (slow > 1 && scale > 0.5) { scale = Math.max(0.5, scale - 0.1); slow = 0; quick = 0; } else if (quick > 14 && scale < 1) { scale = Math.min(1, scale + 0.1); quick = 0; } }
+  draw(dt, clamp(debt / STEP, 0, 1)); if (phase === "drive") hud(dt); sound.ground = mode === "autumn" ? (track as Autumn).dirt(car.s) : null; sound.update(car, cabin.glass.motion, phase === "drive" || (phase as Phase) === "over");
+  if (cfg.quality === "auto") pace.frame(raw);
 }
-sound.preload(); readHash(); newRun(); resize(); ambience(); setWipers(cfg.wipers); go("menu");
-canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); toast("Відеокарта перезапустилася. Онови сторінку"); });
+sound.preload(); readHash(); newRun(); resize(); ambience(); setWipers(cfg.wipers, mode !== "autumn"); go("menu");
+canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); if (phase === "drive") pause(); toast("Телефон забрав відеопам'ять. Відновлюю…"); });
+canvas.addEventListener("webglcontextrestored", () => location.reload());
 requestAnimationFrame(t => { last = t; tick(t); const l = $("load"); l.style.opacity = "0"; setTimeout(() => l.remove(), 700); });
 
 if (import.meta.env.DEV) Object.assign(window, { zimnik: { get car() { return car; }, get track() { return track; }, input, advance, draw, go, held, cfg, look, cabin, world, renderer, sound, Sound, setTime(t: number) { time = t; }, reset: newRun, stop() { (window as unknown as { requestAnimationFrame: unknown }).requestAnimationFrame = () => 0; } } });
